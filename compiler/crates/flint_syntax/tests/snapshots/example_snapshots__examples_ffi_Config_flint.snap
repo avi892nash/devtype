@@ -1,0 +1,117 @@
+---
+source: crates/flint_syntax/tests/example_snapshots.rs
+expression: rendered
+---
+Module      [SOL]
+Upper      App
+Dot       
+Upper      Config
+Import      [NL,SOL]
+Upper      Std
+Dot       
+Upper      Except
+LParen    
+Upper      Except
+RParen    
+Import      [NL,SOL]
+Upper      Std
+Dot       
+Upper      Unknown
+LParen    
+Upper      Unknown
+Comma     
+Upper      DecodeError
+RParen    
+Foreign     [NL,SOL]
+Function  
+Ident      parseJsonRaw
+LParen    
+Ident      s
+Colon     
+Upper      String
+RParen    
+Arrow     
+Upper      Unknown
+Throws    
+Upper      JsError
+Export      [NL,SOL]
+Type      
+Upper      AppConfig
+Eq        
+LBrace    
+Export    
+Ident      port
+Colon     
+Upper      Int
+Comma     
+Export    
+Ident      host
+Colon     
+Upper      String
+RBrace    
+Derive      [NL,SOL]
+Impl      
+Upper      Decode
+Lt        
+Upper      AppConfig
+Gt        
+Export      [NL,SOL]
+Enum      
+Upper      ConfigError
+LBrace    
+Upper      BadJson
+LParen    
+Upper      JsError
+RParen    
+Comma     
+Upper      BadShape
+LParen    
+Upper      DecodeError
+RParen    
+RBrace    
+Export      [NL,SOL]
+Function  
+Ident      load
+LParen    
+Ident      text
+Colon     
+Upper      String
+RParen    
+Arrow     
+Upper      Result
+Lt        
+Upper      AppConfig
+Comma     
+Upper      ConfigError
+Gt        
+LBrace    
+Let         [NL,SOL]
+Ident      u
+Eq        
+LParen    
+Try       
+Ident      parseJsonRaw
+LParen    
+Ident      text
+RParen    
+RParen    
+Dot       
+Ident      mapErr
+LParen    
+Upper      BadJson
+RParen    
+Question  
+LParen      [NL,SOL]
+Try       
+Ident      decode
+LParen    
+Ident      u
+RParen    
+RParen    
+Dot       
+Ident      mapErr
+LParen    
+Upper      BadShape
+RParen    
+RBrace      [NL,SOL]
+Eof         [NL,SOL]

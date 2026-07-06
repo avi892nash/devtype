@@ -456,16 +456,34 @@ NumberLit     = Digit+ "." Digit+ ( ( "e" | "E" ) ( "+" | "-" )? Digit+ )? ; (* 
 StringLit     = '"' ( StringChar | Interp )* '"' ;
 Interp        = "${" Expr "}" ;                            (* "hi ${name}" *)
 CharLit       = "'" Char "'" ;
+(* StringChar/Char: any source char except the closing quote,        *)
+(* backslash, or (in strings) an unescaped `${`. Escapes (shared by  *)
+(* strings and chars):                                               *)
+(*   \n \r \t \0 \\ \" \' \$ \u{H+}   (1-6 hex digits, must be a     *)
+(* valid Unicode scalar). `\$` suppresses interpolation.             *)
 BoolLit       = "true" | "false" ;
 UnitLit       = "(" ")" ;
 
-Ident         = LowerLetter ( Letter | Digit | "_" )* ;
+(* A lone "_" is the WILDCARD token (Pattern / LambdaParam / ImplArg), *)
+(* never an Ident; underscore-led names (`_tmp`) are ordinary Idents  *)
+(* (conventionally "deliberately unused").                            *)
+Ident         = ( LowerLetter | "_" ) ( Letter | Digit | "_" )+
+              | LowerLetter ;
 Upper         = UpperLetter ( Letter | Digit | "_" )* ;
 
 (* Operator symbols (for FixityDecl / OpExpr): maximal munch over     *)
 (* OpChar; an OpSym may NOT equal any reserved/structural token       *)
-(*   = -> <- => .. | ? ! ++ == != < <= > >= + - * / %                 *)
+(*   = -> <- => . .. | ? ! ++ == != < <= > >= + - * / %               *)
 (* (those are lexed as their own tokens and stay grammar-level).      *)
+(* COMMENTS WIN inside a munch: `//` and `/*` begin a comment even    *)
+(* mid-run, so the munch stops before them (`a+//x` = `a`, `+`,       *)
+(* comment). Consequently no user operator may contain `//` or `/*`.  *)
+(* GT-SPLITTING (nested generics, Rust model): `>>` munches to one    *)
+(* OpSym token, but wherever the parser expects `>` to CLOSE          *)
+(* TypeArgs / Generics / CtorHoles / ImplArgs, it splits a leading-   *)
+(* `>` token (`>>`, `>>=`, `>=`, ...) — consuming one `>` and         *)
+(* re-lexing the remainder in place. `Effect<Option<Coords>>` is thus *)
+(* well-formed; in EXPRESSION position `>>` stays a user operator.    *)
 OpSym         = OpChar+ ;
 OpChar        = "!" | "#" | "$" | "%" | "&" | "*" | "+" | "-" | "."
               | "/" | "<" | "=" | ">" | "?" | "@" | "^" | "|" | "~" ;

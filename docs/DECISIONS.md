@@ -42,7 +42,7 @@ files give always-on incremental checking.
 
 ## The keyword ledger
 
-Reserved (28): `module import as type enum trait impl function foreign async
+Reserved (32): `module import as type enum trait impl function foreign async
 throws try let return for in if else match do await derive and or not true
 false pure export infixl infixr infix` — contextual: `from with`.
 

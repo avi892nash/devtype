@@ -129,6 +129,8 @@ name = "flint_syntax"
 version = "0.0.0"
 dependencies = [
  "flint_base",
+ "insta",
+ "unicode-ident",
 ]
 
 [[package]]

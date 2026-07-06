@@ -1,0 +1,7 @@
+error[E-PARSE]: unexpected token
+ --> input.flint:3:13
+  |
+3 | let name = "λx"
+  |             ^ span starts inside a multibyte char
+  |
+  = note: a span whose endpoints land mid-char is floored to the previous char boundary, so rendering stays UTF-8 safe instead of panicking

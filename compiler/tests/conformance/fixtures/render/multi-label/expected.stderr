@@ -1,0 +1,10 @@
+error[E-COHERENCE-DUP]: conflicting instances of `Show` for `Color`
+  --> input.flint:10:6
+   |
+10 | impl Show<Color> {
+   |      ^^^^^^^^^^^ duplicate instance here
+ 5 | impl Show<Color> {
+   |      ----------- first defined here
+   |
+   = note: instances resolve by (trait, head) pair; `(Show, Color)` may have only one
+   = help: remove one of the two `impl Show<Color>` blocks

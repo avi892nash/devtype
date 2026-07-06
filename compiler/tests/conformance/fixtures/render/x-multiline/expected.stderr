@@ -1,0 +1,8 @@
+error[E-MATCH-EXHAUST]: non-exhaustive `match`: `Green` and `Blue` are not covered
+ --> input.flint:4:13
+  |
+4 |   show(c) = match c {
+  |             ^^^^^^^^^ this `match` does not cover every constructor
+  |             ... (span continues onto later lines)
+  |
+  = help: add arms for `Green` and `Blue`, or a wildcard `_ =>` arm

@@ -1,0 +1,8 @@
+warning[W-FFI-EXTRA]: companion export `haversineRadians` is not declared `foreign` in App.Geo
+ --> fixtures/render/x-cross-file/main.flint:3:25
+  |
+3 | export foreign function distanceMeters(a: Coords, b: Coords) -> Number
+  |                         ^^^^^^^^^^^^^^ module declares its foreign members here
+ ::: companion.ffi.js:3:17 — extra export ships here
+  |
+  = note: the accidental export defeats member-level shaking

@@ -1,0 +1,8 @@
+[package]
+name = "flint_check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flint_base = { workspace = true }

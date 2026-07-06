@@ -1,0 +1,7 @@
+module App.Multi
+
+impl Show<Color> {
+  show(c) = match c {
+    Red => "red",
+  }
+}

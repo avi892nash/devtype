@@ -1,0 +1,16 @@
+{
+  "code": "E-COHERENCE-DUP",
+  "message": "conflicting instances of `Show` for `Color`",
+  "source": "input.flint",
+  "primary": { "start": 217, "end": 228 },
+  "labels": [
+    { "start": 217, "end": 228, "message": "duplicate instance here" },
+    { "start": 62, "end": 73, "message": "first defined here" }
+  ],
+  "notes": [
+    "instances resolve by (trait, head) pair; `(Show, Color)` may have only one"
+  ],
+  "helps": [
+    "remove one of the two `impl Show<Color>` blocks"
+  ]
+}

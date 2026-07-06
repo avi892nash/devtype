@@ -1,0 +1,9 @@
+error[E-COHERENCE-DUP]: duplicate binding `answer`
+   --> input.flint:12:5
+    |
+ 12 | let answer = 42  // primary on line 12 (two digits)
+    |     ^^^^^^ first bound here on line 12
+109 | let dup = 42     // label on line 109 (three digits)
+    |     --- and rebound here on line 109
+    |
+    = note: the gutter is sized by the largest line number (109), so line 12 is padded to three columns

@@ -1,0 +1,12 @@
+# The conformance suite compares rendered diagnostics byte-for-byte. Its
+# fixtures (source inputs and .stderr snapshots) must never be touched by
+# line-ending normalization or other text filters, or the byte-exact
+# comparison would spuriously fail on checkout across platforms.
+compiler/tests/conformance/fixtures/** -text
+
+# Expected-output snapshots are byte-exact everywhere; keep them verbatim.
+*.stderr -text
+
+# Flint sources and interface files are always LF, repo-wide.
+*.flint text eol=lf
+*.fli text eol=lf

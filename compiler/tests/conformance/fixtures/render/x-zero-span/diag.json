@@ -1,0 +1,12 @@
+{
+  "code": "E-PARSE",
+  "message": "expected an expression after `=`",
+  "source": "input.flint",
+  "primary": { "start": 24, "end": 24 },
+  "labels": [
+    { "start": 24, "end": 24, "message": "expected an expression here" }
+  ],
+  "notes": [
+    "a zero-length span still renders a single caret at the point"
+  ]
+}

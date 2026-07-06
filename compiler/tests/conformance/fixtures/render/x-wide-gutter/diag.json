@@ -1,0 +1,13 @@
+{
+  "code": "E-COHERENCE-DUP",
+  "message": "duplicate binding `answer`",
+  "source": "input.flint",
+  "primary": { "start": 176, "end": 182 },
+  "labels": [
+    { "start": 176, "end": 182, "message": "first bound here on line 12" },
+    { "start": 1965, "end": 1968, "message": "and rebound here on line 109" }
+  ],
+  "notes": [
+    "the gutter is sized by the largest line number (109), so line 12 is padded to three columns"
+  ]
+}

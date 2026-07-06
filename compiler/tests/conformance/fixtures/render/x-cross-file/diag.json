@@ -1,0 +1,17 @@
+{
+  "code": "W-FFI-EXTRA",
+  "message": "companion export `haversineRadians` is not declared `foreign` in App.Geo",
+  "source": "main.flint",
+  "display": "fixtures/render/x-cross-file/main.flint",
+  "primary": { "start": 40, "end": 54 },
+  "extra_sources": [
+    { "name": "companion", "path": "companion.ffi.js" }
+  ],
+  "labels": [
+    { "start": 40, "end": 54, "message": "module declares its foreign members here" },
+    { "file": "companion", "start": 92, "end": 108, "message": "extra export ships here" }
+  ],
+  "notes": [
+    "the accidental export defeats member-level shaking"
+  ]
+}

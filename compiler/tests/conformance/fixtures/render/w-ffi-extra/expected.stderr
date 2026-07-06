@@ -1,0 +1,9 @@
+warning[W-FFI-EXTRA]: companion export `haversineRadians` is not declared `foreign` in App.Geo
+ --> fixtures/render/w-ffi-extra/input.ffi.js:5:17
+  |
+5 | export function haversineRadians(deg) { return deg; }
+  |                 ^^^^^^^^^^^^^^^^ exported here but never declared
+  |
+  = note: an accidentally-exported helper ships in the chunk and defeats member-level shaking
+  = help: un-export it, or add a matching `foreign` declaration to Geo.flint
+  = help: set `ffi.extraExports` to `"error"` in flint.json to make this fail CI

@@ -1,0 +1,3 @@
+module App.Geo
+
+export foreign function distanceMeters(a: Coords, b: Coords) -> Number

@@ -1,0 +1,12 @@
+{
+  "code": "E-MATCH-EXHAUST",
+  "message": "non-exhaustive `match`: `Green` and `Blue` are not covered",
+  "source": "input.flint",
+  "primary": { "start": 49, "end": 80 },
+  "labels": [
+    { "start": 49, "end": 80, "message": "this `match` does not cover every constructor" }
+  ],
+  "helps": [
+    "add arms for `Green` and `Blue`, or a wildcard `_ =>` arm"
+  ]
+}

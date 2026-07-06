@@ -1,0 +1,3 @@
+module App.Mid
+
+let name = "λx"

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/flint_base",
+    "crates/flint_syntax",
+    "crates/flint_types",
+    "crates/flint_check",
+    "crates/flint_ffi",
+    "crates/flint_codegen",
+    "crates/flint_bundle",
+    "crates/flint_cli",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.0.0"
+license = "MIT"
+
+[workspace.dependencies]
+# Real dependencies used by flint_base and future crates. Only flint_base
+# pulls in what it needs today; the stub crates stay dependency-free except
+# for flint_base itself.
+rayon = "1.10"
+blake3 = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+unicode-ident = "1.0"
+
+# dev-only
+insta = "1.40"
+
+# Internal crates, referenced by path so members can depend on each other.
+flint_base = { path = "crates/flint_base" }

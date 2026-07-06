@@ -1,0 +1,12 @@
+module App.Show
+
+export type Color = Red | Green | Blue
+
+impl Show<Color> {
+  show(c) = match c { Red => "red", Green => "green", Blue => "blue" }
+}
+
+// A second, conflicting instance for the same (trait, head):
+impl Show<Color> {
+  show(_) = "a color"
+}

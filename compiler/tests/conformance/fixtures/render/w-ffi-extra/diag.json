@@ -1,0 +1,17 @@
+{
+  "code": "W-FFI-EXTRA",
+  "message": "companion export `haversineRadians` is not declared `foreign` in App.Geo",
+  "source": "input.ffi.js",
+  "display": "fixtures/render/w-ffi-extra/input.ffi.js",
+  "primary": { "start": 197, "end": 213 },
+  "labels": [
+    { "start": 197, "end": 213, "message": "exported here but never declared" }
+  ],
+  "notes": [
+    "an accidentally-exported helper ships in the chunk and defeats member-level shaking"
+  ],
+  "helps": [
+    "un-export it, or add a matching `foreign` declaration to Geo.flint",
+    "set `ffi.extraExports` to `\"error\"` in flint.json to make this fail CI"
+  ]
+}

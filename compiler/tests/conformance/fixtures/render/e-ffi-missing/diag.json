@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-MISSING",
+  "message": "foreign member `currentPosition` has no implementation in companion file",
+  "source": "input.flint",
+  "display": "examples/ffi/Geo.flint",
+  "primary": { "start": 1286, "end": 1301 },
+  "labels": [
+    { "start": 1286, "end": 1301, "message": "declared here" }
+  ],
+  "notes": [
+    "expected export `currentPosition` in Geo.ffi.js"
+  ],
+  "helps": [
+    "add `export function currentPosition(...) { ... }` to the companion"
+  ]
+}

@@ -1,0 +1,7 @@
+error[E-PARSE]: expected an expression after `=`
+ --> input.flint:3:8
+  |
+3 | let x =
+  |        ^ expected an expression here
+  |
+  = note: a zero-length span still renders a single caret at the point

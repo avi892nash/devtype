@@ -1,0 +1,12 @@
+{
+  "code": "E-PARSE",
+  "message": "unexpected token",
+  "source": "input.flint",
+  "primary": { "start": 29, "end": 30 },
+  "labels": [
+    { "start": 29, "end": 30, "message": "span starts inside a multibyte char" }
+  ],
+  "notes": [
+    "a span whose endpoints land mid-char is floored to the previous char boundary, so rendering stays UTF-8 safe instead of panicking"
+  ]
+}

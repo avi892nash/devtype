@@ -1,0 +1,29 @@
+module App.Config
+// ---------------------------------------------------------------
+// Data of unknown shape: JSON.parse output crosses as the opaque
+// `Unknown` — the sanctioned crossing (docs/foreign-functions.md §4).
+// Declaring `foreign function parse(s: String) -> AppConfig throws JsError`
+// instead would be an OVER-TRUSTING signature: dev assertions
+// evaporate in release, and bad server data becomes undefined
+// behavior. With Unknown + Std.Unknown decoders, bad shape is an
+// Err — failure is IN the type.
+// ---------------------------------------------------------------
+
+import Std.Except (Except)
+import Std.Unknown (Unknown, DecodeError)
+
+foreign function parseJsonRaw(s: String) -> Unknown throws JsError   // implemented in Config.ffi.js
+
+export type AppConfig = { export port: Int, export host: String }
+
+// The compiler traverses the keys and generates the straight-line
+// throws-colored decoder (u.int("port") field by field). Custom
+// wire formats are what hand-written impls are for.
+derive impl Decode<AppConfig>       // decode : (Unknown) -> AppConfig throws DecodeError
+
+export enum ConfigError { BadJson(JsError), BadShape(DecodeError) }
+
+export function load(text: String) -> Result<AppConfig, ConfigError> {
+  let u   = (try parseJsonRaw(text)).mapErr(BadJson)?   // discharge JsError color
+  (try decode(u)).mapErr(BadShape)                      // ONE fence per color
+}

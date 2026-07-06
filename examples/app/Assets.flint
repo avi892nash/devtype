@@ -1,0 +1,4 @@
+module App.Config
+
+// The shape the build-time JSON asset is validated against (assets[].type).
+export type AppConfig = { export title: String, export maxItems: Int }

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "target": "esm",
+  "publicPath": "/",
+  "entries": { "main": "c0" },
+  "modules": {
+    "App.Main": "c0",
+    "App.Ui": "c1",
+    "Std.String": "c1",
+    "App.Editor.Api": "c1",
+    "App.Editor.Mount": "c2"
+  },
+  "chunks": {
+    "c0": {
+      "file": "main.a1b2c3d4e5.js",
+      "kind": "entry",
+      "integrity": "blake3-9f2a...",
+      "deps": ["c1"],
+      "modules": ["App.Main"],
+      "sources": ["examples/app/Main.flint"],
+      "hints": { "prefetch": false, "preload": false },
+      "exports": ["lazyToolbar", "openEditor", "showToolbar", "main"]
+    },
+    "c1": {
+      "file": "shared.ui.7c1d9e2f0a.js",
+      "kind": "shared",
+      "integrity": "blake3-1c8b...",
+      "deps": [],
+      "modules": ["App.Editor.Api", "App.Ui", "Std.String"],
+      "sources": ["examples/app/Editor/Api.flint", "examples/app/Ui.flint", "std/String.flint"],
+      "hints": { "prefetch": false, "preload": false },
+      "exports": ["Doc", "renderHome", "concat"]
+    },
+    "c2": {
+      "file": "chunks/App.Editor.Mount.7c1d9e2f0a.js",
+      "kind": "async",
+      "integrity": "blake3-aa44...",
+      "deps": ["c1"],
+      "modules": ["App.Editor.Mount"],
+      "sources": ["examples/app/Editor/Mount.flint"],
+      "hints": { "prefetch": true, "preload": false },
+      "exports": ["mount", "toolbar"]
+    }
+  }
+}

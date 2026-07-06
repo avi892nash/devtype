@@ -1,0 +1,9 @@
+module App.Ui
+
+import Std.String (concat)
+
+function banner(title: String) -> String = concat("== ", title)   // private helper
+
+export function renderHome() -> Effect<Unit> {
+  println(banner("Home"))
+}

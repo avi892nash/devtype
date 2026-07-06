@@ -1,0 +1,14 @@
+module App.Editor.Mount
+
+import App.Editor.Api (Doc)
+
+// The heavy module that lives in its own async chunk.
+export function mount(root: Dom, doc: Doc) -> Effect<Unit> {
+  println("mounting editor for doc ${intToString(doc.id)}")
+}
+
+export function toolbar(root: Dom) -> Effect<Unit> {
+  println("toolbar ready")
+}
+
+function layout(doc: Doc) -> String = doc.body   // private: shaken if unused cross-module

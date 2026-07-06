@@ -1,0 +1,4 @@
+module App.Editor.Api
+
+// Transparent record describing a document handed to the editor.
+export type Doc = { export id: Int, export body: String }

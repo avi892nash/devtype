@@ -1,0 +1,12 @@
+interface App.Editor.Mount        // auto-derived; `interface` marks a generated .fli
+
+import App.Editor.Api (Doc)
+
+export function mount(root: Dom, doc: Doc) -> Effect<Unit>
+export function toolbar(root: Dom) -> Effect<Unit>
+
+// `layout` is private  -> absent from the interface.
+// All bodies are erased: editing them leaves every byte below unchanged,
+// so no importer of App.Editor.Mount is rechecked (content-hash identical).
+// Adding a PARAM to `mount` WOULD change this file's hash and recheck direct
+// importers only, stopping at the first whose own .fli is unaffected.

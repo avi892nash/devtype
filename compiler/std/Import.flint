@@ -1,0 +1,10 @@
+module Std.Import
+
+// The fallible dynamic-import machinery (docs/modules-and-bundling). `Module<P>`
+// is compiler-magic (a per-module typed view), so it is NOT declared here — the
+// checker synthesises its kind. `ImportError` is the concrete failure enum.
+
+export enum ImportError {
+  export Fetch(JsError),
+  export Timeout,
+}

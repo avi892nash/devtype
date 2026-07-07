@@ -1,0 +1,7 @@
+module Std.Except
+
+// The JS exception boundary as data (docs/monads-and-effects §4): what `try`
+// yields. `Except<T>` expands to `Result<T, JsError>` before coherence keying,
+// so `impl Monad<Except<_>>` would collide with the std Result instance.
+
+export type Except<T> = Result<T, JsError>

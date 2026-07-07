@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+mod def;
 mod diagnostic;
 mod err_code;
 mod intern;
@@ -20,6 +21,7 @@ mod render;
 mod source_map;
 mod span;
 
+pub use def::DefId;
 pub use diagnostic::{Diagnostic, Label};
 pub use err_code::{ErrCode, Severity};
 pub use intern::{Interner, Symbol};

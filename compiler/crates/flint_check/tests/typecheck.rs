@@ -1,0 +1,997 @@
+//! M4 slice-A type-infrastructure tests: std/ + examples lower + kind-check +
+//! coherence-check clean; kind and coherence negatives; alias-key expansion.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use flint_base::{DefId, Interner};
+use flint_check::{analyze, check_types, Config, DefKind, FnSig, GenericInfo, Signature, TypeInfo};
+use flint_types::ty::{CtorParamId, Ty, TyPrinter, TyVarId};
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn cfg() -> Config {
+    Config::load(&repo_root().join("flint.json")).unwrap().0
+}
+
+fn std_root() -> PathBuf {
+    repo_root().join("compiler/std")
+}
+
+/// std/ alone lowers + kind-checks + coherence-checks with ZERO diagnostics.
+#[test]
+fn std_checks_clean() {
+    let interner = Interner::new();
+    let roots = vec![std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    assert!(
+        a.errors().is_empty(),
+        "std resolve errors: {:?}",
+        a.errors()
+    );
+    let ti = check_types(&a, &interner);
+    let errs: Vec<_> = ti.errors().collect();
+    assert!(errs.is_empty(), "std type errors: {errs:?}");
+}
+
+fn check_project(sub: &str) {
+    let interner = Interner::new();
+    let roots = vec![repo_root().join(sub), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    assert!(
+        a.errors().is_empty(),
+        "{sub} resolve errors: {:?}",
+        a.errors()
+    );
+    let ti = check_types(&a, &interner);
+    let errs: Vec<_> = ti.errors().collect();
+    assert!(errs.is_empty(), "{sub} type errors: {errs:?}");
+}
+
+#[test]
+fn app_checks_clean() {
+    check_project("examples/app");
+}
+
+#[test]
+fn ffi_checks_clean() {
+    check_project("examples/ffi");
+}
+
+#[test]
+fn showcase_checks_clean() {
+    // showcase.flint lives alongside app/ffi under examples/, so isolate it.
+    let scratch = std::env::temp_dir().join(format!("flint-tc-showcase-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::copy(
+        repo_root().join("examples/showcase.flint"),
+        scratch.join("showcase.flint"),
+    )
+    .unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let a_errs = a.errors();
+    let t_errs: Vec<_> = ti.errors().collect();
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(a_errs.is_empty(), "showcase resolve errors: {a_errs:?}");
+    assert!(t_errs.is_empty(), "showcase type errors: {t_errs:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Negative fixtures: write a source file into a scratch dir, run the pipeline,
+// and inspect the emitted diagnostic codes.
+// ---------------------------------------------------------------------------
+
+/// Run the pipeline over `src` (a single module) plus std/. Returns the codes
+/// of the type-checker diagnostics.
+fn type_codes(name: &str, src: &str) -> Vec<String> {
+    let (codes, _) = type_and_resolve_codes(name, src);
+    codes
+}
+
+fn type_and_resolve_codes(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-tc-{}-{}-{}",
+        name,
+        std::process::id(),
+        fastrand_like(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let t: Vec<String> = ti
+        .diags
+        .iter()
+        .map(|d| d.code.code_str().to_string())
+        .collect();
+    let r: Vec<String> = a
+        .errors()
+        .iter()
+        .map(|d| d.code.code_str().to_string())
+        .collect();
+    let _ = std::fs::remove_dir_all(&scratch);
+    (t, r)
+}
+
+/// A tiny deterministic hash of the source, to keep scratch dirs distinct.
+fn fastrand_like(s: &str) -> u64 {
+    let mut h = 1469598103934665603u64;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
+fn has(codes: &[String], code: &str) -> bool {
+    codes.iter().any(|c| c == code)
+}
+
+#[test]
+fn kind_arity_wrong_arg_count() {
+    // Option is Ctor(1); applying it to two arguments is E-KIND-ARITY.
+    let codes = type_codes(
+        "KArity",
+        "module KArity\n\nexport function f(x: Option<Int, Int>) -> Int = 0\n",
+    );
+    assert!(has(&codes, "E-KIND-ARITY"), "got {codes:?}");
+}
+
+#[test]
+fn kind_unapplied_bare_ctor() {
+    // A bare `Option` where a proper type is expected is E-KIND-UNAPPLIED.
+    let codes = type_codes(
+        "KUnapplied",
+        "module KUnapplied\n\nexport function f(x: Option) -> Int = 0\n",
+    );
+    assert!(has(&codes, "E-KIND-UNAPPLIED"), "got {codes:?}");
+}
+
+#[test]
+fn kind_bound_on_ctor_param() {
+    // A trait bound on a constructor parameter is E-KIND-BOUND.
+    let src = "module KBound\n\ntrait Bad<M<_>: Eq> {\n  function u(self: M<Int>) -> Int\n}\n";
+    let codes = type_codes("KBound", src);
+    assert!(has(&codes, "E-KIND-BOUND"), "got {codes:?}");
+}
+
+#[test]
+fn coherence_duplicate_impl() {
+    let src = "module Dup\n\ntrait Show2<T> {\n  function show2(self: T) -> String\n}\n\nenum Foo { A }\n\nimpl Show2<Foo> {\n  function show2(self: Foo) -> String = \"a\"\n}\n\nimpl Show2<Foo> {\n  function show2(self: Foo) -> String = \"b\"\n}\n";
+    let codes = type_codes("Dup", src);
+    assert!(has(&codes, "E-COHERENCE-DUP"), "got {codes:?}");
+}
+
+#[test]
+fn coherence_derive_plus_impl_dup() {
+    // A hand impl plus a derive for the same (trait, head) is E-COHERENCE-DUP.
+    let src = "module DDup\n\nenum Foo { A }\n\nderive impl Eq<Foo>\n\nimpl Eq<Foo> {\n  function eq(self: Foo, other: Foo) -> Bool = true\n}\n";
+    let codes = type_codes("DDup", src);
+    assert!(has(&codes, "E-COHERENCE-DUP"), "got {codes:?}");
+}
+
+#[test]
+fn coherence_orphan_impl() {
+    // Implementing a std trait for a std type in a user module is an orphan.
+    let src =
+        "module Orphan\n\nimpl Show<String> {\n  function show(self: String) -> String = self\n}\n";
+    let codes = type_codes("Orphan", src);
+    assert!(has(&codes, "E-COHERENCE-DUP"), "orphan diag; got {codes:?}");
+}
+
+#[test]
+fn coherence_wrong_impl_arity() {
+    // Monad's constructor parameter has arity 1; two holes is E-KIND-ARITY.
+    let src = "module WArity\n\nimpl Monad<Option<_, _>> {\n  function pure<A>(x: A) -> Option<A> = Some(x)\n  function bind<A, B>(self: Option<A>, f: (A) -> Option<B>) -> Option<B> = None\n}\n";
+    let codes = type_codes("WArity", src);
+    assert!(has(&codes, "E-KIND-ARITY"), "got {codes:?}");
+}
+
+#[test]
+fn coherence_missing_trait_item() {
+    let src = "module Missing\n\ntrait T2<X> {\n  function foo(self: X) -> Int\n}\n\nenum E2 { A }\n\nimpl T2<E2> {\n}\n";
+    let codes = type_codes("Missing", src);
+    assert!(
+        has(&codes, "E-COHERENCE-DUP"),
+        "missing-item; got {codes:?}"
+    );
+}
+
+#[test]
+fn coherence_mismatched_trait_item() {
+    // foo returns Int in the trait, String in the impl.
+    let src = "module Mismatch\n\ntrait T3<X> {\n  function foo(self: X) -> Int\n}\n\nenum E3 { A }\n\nimpl T3<E3> {\n  function foo(self: E3) -> String = \"a\"\n}\n";
+    let codes = type_codes("Mismatch", src);
+    assert!(has(&codes, "E-COHERENCE-DUP"), "mismatch; got {codes:?}");
+}
+
+#[test]
+fn coherence_export_impl_rejected() {
+    let src = "module ExpImpl\n\ntrait Show4<T> {\n  function show4(self: T) -> String\n}\n\nenum Foo { A }\n\nexport impl Show4<Foo> {\n  function show4(self: Foo) -> String = \"a\"\n}\n";
+    let codes = type_codes("ExpImpl", src);
+    assert!(has(&codes, "E-COHERENCE-DUP"), "export impl; got {codes:?}");
+}
+
+#[test]
+fn coherence_unsupported_derive() {
+    // A trait outside the curated set is E-DERIVE-UNSUPPORTED.
+    let src = "module UDerive\n\ntrait Weird<T> {\n  function w(self: T) -> Int\n}\n\nenum Foo { A }\n\nderive impl Weird<Foo>\n";
+    let codes = type_codes("UDerive", src);
+    assert!(has(&codes, "E-DERIVE-UNSUPPORTED"), "got {codes:?}");
+}
+
+#[test]
+fn alias_except_keys_as_result() {
+    // `Except<_>` expands to `Result<...>` before coherence keying, so a local
+    // trait implemented for both `Result<_, E>` and `Except<_>` collides on the
+    // same (trait, Result) key — proving alias-head expansion drives keying.
+    let src = "module AliasKey\n\nimport Std.Except (Except)\n\ntrait Mon<M<_>> {\n}\n\nimpl<E> Mon<Result<_, E>> {\n}\n\nimpl Mon<Except<_>> {\n}\n";
+    let (t, r) = type_and_resolve_codes("AliasKey", src);
+    assert!(r.is_empty(), "unexpected resolve errors: {r:?}");
+    assert!(has(&t, "E-COHERENCE-DUP"), "alias key dup; got {t:?}");
+    // The ONLY diagnostic is the collision — no orphan noise (trait is local).
+    assert_eq!(t.len(), 1, "expected exactly one diag, got {t:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Signature-lowering snapshots
+// ---------------------------------------------------------------------------
+
+/// Render every lowered signature of the named std modules to a deterministic
+/// dump, and snapshot it. Exercises fn / enum / alias / trait (with a
+/// constructor parameter) lowering end-to-end.
+#[test]
+fn signature_lowering_snapshot() {
+    let interner = Interner::new();
+    let roots = vec![std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+
+    let mut out = String::new();
+    for path in ["Std.Option", "Std.Except", "Std.Control"] {
+        out.push_str(&format!("========== {path} ==========\n"));
+        let mid = a.graph.by_path[path];
+        // All DefIds owned by this module, ordered by (kind, name) for stability.
+        let mut defs: Vec<(DefId, String)> = a
+            .resolved
+            .defs
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.module == mid && !matches!(d.kind, DefKind::Module))
+            .map(|(i, d)| (DefId(i as u32), interner.resolve(d.name).to_string()))
+            .collect();
+        defs.sort_by(|x, y| x.1.cmp(&y.1).then(x.0.cmp(&y.0)));
+        for (id, name) in defs {
+            if let Some(sig) = ti.sigs.get(&id) {
+                out.push_str(&format!("{name}: {}\n", render_sig(&ti, &interner, sig)));
+            }
+        }
+        out.push('\n');
+    }
+    insta::assert_snapshot!("std_signatures", out);
+}
+
+fn render_sig(ti: &TypeInfo, interner: &Interner, sig: &Signature) -> String {
+    match sig {
+        Signature::Fn(f) => render_fn(ti, interner, f, "function"),
+        Signature::Ctor(f) => render_fn(ti, interner, f, "ctor"),
+        Signature::Let(t) => format!(
+            "let {}",
+            print_ty(ti, interner, t, &HashMap::new(), &HashMap::new())
+        ),
+        Signature::Alias { params, body } => {
+            let vn = var_names(params);
+            format!(
+                "type{} = {}",
+                render_params(params),
+                print_ty(ti, interner, body, &vn, &HashMap::new())
+            )
+        }
+        Signature::Record { params, fields } => {
+            let vn = var_names(params);
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(n, t)| {
+                    format!(
+                        "{}: {}",
+                        interner.resolve(*n),
+                        print_ty(ti, interner, t, &vn, &HashMap::new())
+                    )
+                })
+                .collect();
+            format!("record{} {{ {} }}", render_params(params), fs.join(", "))
+        }
+        Signature::Enum { params, variants } => {
+            let vn = var_names(params);
+            let vs: Vec<String> = variants
+                .iter()
+                .map(|(n, tys)| {
+                    let payload: Vec<String> = tys
+                        .iter()
+                        .map(|t| print_ty(ti, interner, t, &vn, &HashMap::new()))
+                        .collect();
+                    if payload.is_empty() {
+                        interner.resolve(*n).to_string()
+                    } else {
+                        format!("{}({})", interner.resolve(*n), payload.join(", "))
+                    }
+                })
+                .collect();
+            format!("enum{} {{ {} }}", render_params(params), vs.join(", "))
+        }
+        Signature::ForeignType { params } => format!("foreign type{}", render_params(params)),
+        Signature::Trait(t) => {
+            let mut cn: HashMap<CtorParamId, String> = HashMap::new();
+            let mut head = Vec::new();
+            for p in &t.params {
+                if let Some(c) = p.ctor {
+                    cn.insert(c, interner.resolve(p.name).to_string());
+                    head.push(format!("{}<{}>", interner.resolve(p.name), holes(p.kind)));
+                } else {
+                    head.push(interner.resolve(p.name).to_string());
+                }
+            }
+            let items: Vec<String> = t
+                .items
+                .iter()
+                .map(|it| {
+                    let vn = var_names(&it.sig.generics);
+                    format!(
+                        "  {}: {}",
+                        interner.resolve(it.name),
+                        print_fn_ty(ti, interner, &it.sig, &vn, &cn)
+                    )
+                })
+                .collect();
+            format!("trait<{}> {{\n{}\n}}", head.join(", "), items.join("\n"))
+        }
+    }
+}
+
+fn holes(k: flint_types::Kind) -> String {
+    match k {
+        flint_types::Kind::Ctor(n) => vec!["_"; n as usize].join(", "),
+        flint_types::Kind::Type => String::new(),
+    }
+}
+
+fn render_fn(ti: &TypeInfo, interner: &Interner, f: &FnSig, kw: &str) -> String {
+    let vn = var_names(&f.generics);
+    format!(
+        "{kw}{} {}",
+        render_params(&f.generics),
+        print_fn_ty(ti, interner, f, &vn, &HashMap::new())
+    )
+}
+
+fn render_params(params: &[GenericInfo]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = params.iter().map(|g| format!("t{}", g.var.0)).collect();
+    format!("<{}>", names.join(", "))
+}
+
+fn var_names(params: &[GenericInfo]) -> HashMap<TyVarId, String> {
+    // We do NOT map to source names — vars render as tN so the snapshot is
+    // insensitive to interner ordering; the map only supplies row/var display.
+    let mut m = HashMap::new();
+    for g in params {
+        m.insert(g.var, format!("t{}", g.var.0));
+    }
+    m
+}
+
+fn print_fn_ty(
+    ti: &TypeInfo,
+    interner: &Interner,
+    f: &FnSig,
+    vn: &HashMap<TyVarId, String>,
+    cn: &HashMap<CtorParamId, String>,
+) -> String {
+    let ty = Ty::Fn {
+        params: f.params.clone(),
+        ret: Box::new(f.ret.clone()),
+        throws: f.throws.clone().map(Box::new),
+    };
+    let async_ = if f.is_async { "async " } else { "" };
+    format!("{async_}{}", print_ty(ti, interner, &ty, vn, cn))
+}
+
+fn print_ty(
+    ti: &TypeInfo,
+    interner: &Interner,
+    t: &Ty,
+    vn: &HashMap<TyVarId, String>,
+    cn: &HashMap<CtorParamId, String>,
+) -> String {
+    let head = |id: DefId| {
+        ti.names
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("?{}", id.0))
+    };
+    let var = |v: TyVarId| vn.get(&v).cloned();
+    let cp = |c: CtorParamId| cn.get(&c).cloned().unwrap_or_else(|| format!("M{}", c.0));
+    let p = TyPrinter::new(interner, &head, &var, &cp);
+    p.print(t)
+}
+
+// ===========================================================================
+// M4 slice-B body-checker negative fixtures.
+//
+// Each writes a compact module (plus std/) and asserts the expected body-check
+// diagnostic code fires; a subset additionally pins the primary span to the
+// offending subexpression.
+// ===========================================================================
+
+/// The type-checker diagnostics as `(code, start, end)` triples.
+fn type_diags(name: &str, src: &str) -> Vec<(String, u32, u32)> {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-tcn-{}-{}-{}",
+        name,
+        std::process::id(),
+        fastrand_like(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let out = ti
+        .diags
+        .iter()
+        .map(|d| {
+            (
+                d.code.code_str().to_string(),
+                d.primary.start,
+                d.primary.end,
+            )
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&scratch);
+    out
+}
+
+fn codes_of(ds: &[(String, u32, u32)]) -> Vec<String> {
+    ds.iter().map(|d| d.0.clone()).collect()
+}
+
+/// Assert some diagnostic with `code` spans exactly the (first) occurrence of
+/// `needle` in `src`.
+fn assert_span(src: &str, ds: &[(String, u32, u32)], code: &str, needle: &str) {
+    let off = src.find(needle).expect("needle not found in source") as u32;
+    let want = (off, off + needle.len() as u32);
+    let got: Vec<(u32, u32)> = ds
+        .iter()
+        .filter(|d| d.0 == code)
+        .map(|d| (d.1, d.2))
+        .collect();
+    assert!(
+        got.contains(&want),
+        "expected a {code} at span {want:?} for `{needle}`, got {got:?}"
+    );
+}
+
+fn tc(name: &str, src: &str) -> Vec<String> {
+    codes_of(&type_diags(name, src))
+}
+
+// ---- type mismatches ------------------------------------------------------
+
+#[test]
+fn neg_call_arg_mismatch() {
+    let src = "module M\nimport Std.String (length)\nexport function f() -> Int = length(42)\n";
+    let ds = type_diags("CallArg", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "42");
+}
+
+#[test]
+fn neg_return_mismatch() {
+    let src = "module M\nexport function f() -> Int = \"hi\"\n";
+    let ds = type_diags("Ret", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "\"hi\"");
+}
+
+#[test]
+fn neg_return_stmt_mismatch() {
+    let src = "module M\nexport function f() -> Int {\n  return \"x\"\n}\n";
+    assert!(has(&tc("RetStmt", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_if_branch_divergence() {
+    let src = "module M\nexport function f(b: Bool) -> Int = if b { 1 } else { \"x\" }\n";
+    assert!(has(&tc("IfDiv", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_array_element_mismatch() {
+    let src = "module M\nexport function f() -> Array<Int> = [1, \"x\"]\n";
+    let ds = type_diags("ArrEl", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "\"x\"");
+}
+
+#[test]
+fn neg_call_arity() {
+    let src =
+        "module M\nimport Std.String (concat)\nexport function f() -> String = concat(\"a\")\n";
+    assert!(has(&tc("Arity", src), "E-ARITY"));
+}
+
+#[test]
+fn neg_ctor_arity() {
+    let src = "module M\nenum E { C(Int, Int) }\nexport function f() -> E = C(1)\n";
+    assert!(has(&tc("CtorArity", src), "E-ARITY"));
+}
+
+#[test]
+fn neg_ctor_arg_mismatch() {
+    let src = "module M\nenum E { C(Int) }\nexport function f() -> E = C(\"x\")\n";
+    assert!(has(&tc("CtorArg", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_unknown_field_access() {
+    let src = "module M\nexport type R = { export x: Int }\nexport function f(r: R) -> Int = r.y\n";
+    let ds = type_diags("UnkField", src);
+    assert!(has(&codes_of(&ds), "E-UNKNOWN-FIELD"), "{ds:?}");
+    assert_span(src, &ds, "E-UNKNOWN-FIELD", "r.y");
+}
+
+#[test]
+fn neg_missing_record_field() {
+    let src =
+        "module M\nexport type R = { export x: Int, export y: Int }\nexport function f() -> R = R { x: 1 }\n";
+    assert!(has(&tc("Missing", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_extra_record_field() {
+    let src = "module M\nexport type R = { export x: Int }\nexport function f() -> R = R { x: 1, z: 2 }\n";
+    assert!(has(&tc("Extra", src), "E-UNKNOWN-FIELD"));
+}
+
+#[test]
+fn neg_record_field_type_mismatch() {
+    let src =
+        "module M\nexport type R = { export x: Int }\nexport function f() -> R = R { x: \"s\" }\n";
+    let ds = type_diags("FieldTy", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "\"s\"");
+}
+
+#[test]
+fn neg_spread_wrong_nominal() {
+    let src = "module M\nexport type A = { export x: Int }\nexport type B = { export x: Int }\nexport function f(b: B) -> A = A { ..b }\n";
+    assert!(has(&tc("Spread", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_record_ctor_on_enum() {
+    let src = "module M\nenum E { X }\nexport function f() -> E = E { }\n";
+    assert!(has(&tc("EnumRec", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- trait / instance requirements ---------------------------------------
+
+#[test]
+fn neg_eq_without_instance() {
+    let src =
+        "module M\nenum Color { R, G }\nexport function f(a: Color, b: Color) -> Bool = a == b\n";
+    assert!(has(&tc("Eq", src), "E-NO-INSTANCE"));
+}
+
+#[test]
+fn neg_ord_without_instance() {
+    let src =
+        "module M\nenum Color { R, G }\nexport function f(a: Color, b: Color) -> Bool = a < b\n";
+    assert!(has(&tc("Ord", src), "E-NO-INSTANCE"));
+}
+
+#[test]
+fn neg_and_on_non_bool() {
+    let src = "module M\nexport function f() -> Bool = 1 and 2\n";
+    assert!(has(&tc("And", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_not_on_non_bool() {
+    let src = "module M\nexport function f() -> Bool = not 1\n";
+    assert!(has(&tc("Not", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_concat_on_int() {
+    let src = "module M\nexport function f() -> Int = 1 ++ 2\n";
+    assert!(has(&tc("Concat", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_numeric_mixing() {
+    let src = "module M\nexport function f(i: Int, n: Number) -> Int = i + n\n";
+    assert!(has(&tc("Mix", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_neg_on_string() {
+    let src = "module M\nexport function f() -> String = -\"x\"\n";
+    assert!(has(&tc("Neg", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_comparison_type_mismatch() {
+    let src = "module M\nexport function f(i: Int, s: String) -> Bool = i < s\n";
+    assert!(has(&tc("Cmp", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_bound_violation() {
+    let src = "module M\nimport Std.Control (Show)\nenum E { X }\nfunction describe<T: Show>(x: T) -> Int = 0\nexport function f(e: E) -> Int = describe(e)\n";
+    assert!(has(&tc("Bound", src), "E-NO-INSTANCE"));
+}
+
+// ---- generics / instantiation --------------------------------------------
+
+#[test]
+fn neg_generic_instantiation_mismatch() {
+    let src = "module M\nimport Std.Array (first)\nexport function f(xs: Array<Int>) -> Option<String> = first(xs)\n";
+    assert!(has(&tc("GInst", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- interpolation --------------------------------------------------------
+
+#[test]
+fn neg_interpolation_non_string() {
+    let src = "module M\nexport function f() -> String = \"x ${42}\"\n";
+    let ds = type_diags("Interp", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "42");
+}
+
+// ---- index / for ----------------------------------------------------------
+
+#[test]
+fn neg_index_on_non_array() {
+    let src = "module M\nexport function f(n: Int) -> Int = n[0]\n";
+    let ds = type_diags("Index", src);
+    assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "n[0]");
+}
+
+#[test]
+fn neg_for_over_non_array() {
+    let src = "module M\nexport function f(n: Int) -> Effect<Unit> {\n  for x in n {\n  }\n}\n";
+    assert!(has(&tc("For", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- lambdas --------------------------------------------------------------
+
+#[test]
+fn neg_lambda_no_expected_type() {
+    let src = "module M\nexport function f() -> Int {\n  let g = |x| x\n  1\n}\n";
+    assert!(has(&tc("Lam", src), "E-LAMBDA-INFER"));
+}
+
+#[test]
+fn neg_lambda_unannotated_param() {
+    let src = "module M\nexport function f() -> Int = (|x| x)(1)\n";
+    assert!(has(&tc("Lam2", src), "E-LAMBDA-INFER"));
+}
+
+// ---- UFCS -----------------------------------------------------------------
+
+#[test]
+fn neg_ufcs_no_candidate() {
+    let src = "module M\nexport function f(n: Int) -> Int = n.bogus()\n";
+    assert!(has(&tc("UfcsNone", src), "E-UNKNOWN-FIELD"));
+}
+
+#[test]
+fn neg_ufcs_ambiguous() {
+    let src = "module M\ntrait A<T> {\n  function m(self: T) -> Int\n}\ntrait B<T> {\n  function m(self: T) -> Int\n}\nenum E { X }\nimpl A<E> {\n  function m(self: E) -> Int = 1\n}\nimpl B<E> {\n  function m(self: E) -> Int = 2\n}\nexport function f(e: E) -> Int = e.m()\n";
+    assert!(has(&tc("Ambig", src), "E-AMBIGUOUS-METHOD"));
+}
+
+// ---- match ----------------------------------------------------------------
+
+#[test]
+fn neg_match_arm_divergence() {
+    let src = "module M\nenum E { A, B }\nexport function f(e: E) -> Int = match e {\n  A => 1,\n  B => \"x\",\n}\n";
+    assert!(has(&tc("MatchDiv", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn neg_match_pattern_type() {
+    let src =
+        "module M\nenum E { A }\nexport function f(n: Int) -> Int = match n {\n  A => 0,\n}\n";
+    assert!(has(&tc("MatchPat", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- pattern destructuring ------------------------------------------------
+
+#[test]
+fn neg_let_pattern_arity() {
+    let src = "module M\nenum P { Pair(Int, Int) }\nexport function f(p: P) -> Int {\n  let Pair(a) = p\n  a\n}\n";
+    assert!(has(&tc("PatArity", src), "E-ARITY"));
+}
+
+#[test]
+fn neg_let_pattern_type() {
+    let src = "module M\nexport function f(n: Int) -> Int {\n  let (a, b) = n\n  a\n}\n";
+    assert!(has(&tc("PatType", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- HKT impl conformance -------------------------------------------------
+
+#[test]
+fn neg_impl_item_hkt_mismatch() {
+    let src = "module M\ntrait MyM<W<_>> {\n  function wrap<A>(x: A) -> W<A>\n}\nenum Box<T> { B(T) }\nimpl MyM<Box<_>> {\n  function wrap<A>(x: A) -> Int = 0\n}\n";
+    assert!(has(&tc("Hkt", src), "E-COHERENCE-DUP"));
+}
+
+/// Run the pipeline over several named modules (plus std/). Returns the
+/// type-checker diagnostic codes.
+fn tc_multi(name: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-tcm-{}-{}-{}",
+        name,
+        std::process::id(),
+        fastrand_like(files.iter().map(|f| f.1).collect::<String>().as_str())
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    for (fname, src) in files {
+        std::fs::write(scratch.join(format!("{fname}.flint")), src).unwrap();
+    }
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let out = ti
+        .diags
+        .iter()
+        .map(|d| d.code.code_str().to_string())
+        .collect();
+    let _ = std::fs::remove_dir_all(&scratch);
+    out
+}
+
+#[test]
+fn neg_private_field_cross_module() {
+    // `R` is exported but its field `x` is not — accessing it from another
+    // module is E-PRIVATE-FIELD.
+    let priv_mod = "module Priv\nexport type R = { x: Int }\n";
+    let use_mod = "module Use\nimport Priv (R)\nexport function f(r: R) -> Int = r.x\n";
+    let codes = tc_multi("Priv", &[("Priv", priv_mod), ("Use", use_mod)]);
+    assert!(has(&codes, "E-PRIVATE-FIELD"), "{codes:?}");
+}
+
+#[test]
+fn neg_span_ctor_arg() {
+    let src = "module M\nenum E { C(Int) }\nexport function f() -> E = C(\"x\")\n";
+    let ds = type_diags("SpanCtor", src);
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "\"x\"");
+}
+
+#[test]
+fn neg_span_and_operand() {
+    let src = "module M\nexport function f() -> Bool = 1 and 2\n";
+    let ds = type_diags("SpanAnd", src);
+    // The Bool constraint fires on the offending operand.
+    assert_span(src, &ds, "E-TYPE-MISMATCH", "1");
+}
+
+// ===========================================================================
+// M4 review-fix regression tests.
+// ===========================================================================
+
+/// The full type-checker diagnostic messages (for exact-wording assertions).
+fn type_messages(name: &str, src: &str) -> Vec<(String, String)> {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-tcmsg-{}-{}-{}",
+        name,
+        std::process::id(),
+        fastrand_like(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mut out: Vec<(String, String)> = ti
+        .diags
+        .iter()
+        .map(|d| (d.code.code_str().to_string(), d.message.clone()))
+        .collect();
+    for d in a.errors() {
+        out.push((d.code.code_str().to_string(), d.message.clone()));
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    out
+}
+
+// ---- item 1: skolemized impl/trait conformance ----------------------------
+
+#[test]
+fn skolem_swapped_return_is_coherence_dup() {
+    // Trait item returns `A`; impl returns `B` (swapped generics). With rigid
+    // skolems the two no longer unify away.
+    let src = "module M\ntrait T<X> {\n  function g<A, B>(self: X, a: A, b: B) -> A\n}\nenum E { C }\nimpl T<E> {\n  function g<A, B>(self: E, a: A, b: B) -> B = b\n}\n";
+    assert!(has(&tc("SwapRet", src), "E-COHERENCE-DUP"));
+}
+
+#[test]
+fn skolem_permuted_params_is_coherence_dup() {
+    // Trait params `(A, B)`; impl params `(B, A)` (permuted).
+    let src = "module M\ntrait T<X> {\n  function g<A, B>(self: X, a: A, b: B) -> Bool\n}\nenum E { C }\nimpl T<E> {\n  function g<A, B>(self: E, a: B, b: A) -> Bool = true\n}\n";
+    assert!(has(&tc("Permute", src), "E-COHERENCE-DUP"));
+}
+
+#[test]
+fn skolem_correct_generic_impl_passes() {
+    let src = "module M\ntrait T<X> {\n  function g<A>(self: X, a: A) -> A\n}\nenum E { C }\nimpl T<E> {\n  function g<A>(self: E, a: A) -> A = a\n}\n";
+    assert!(
+        !has(&tc("GenOk", src), "E-COHERENCE-DUP"),
+        "correct generic impl must not report a conformance error"
+    );
+}
+
+#[test]
+fn skolem_generic_count_mismatch_is_coherence_dup() {
+    // Impl method declares fewer generic parameters than the trait item.
+    let src = "module M\ntrait T<X> {\n  function g<A, B>(self: X, a: A, b: B) -> Bool\n}\nenum E { C }\nimpl T<E> {\n  function g<A>(self: E, a: A, b: A) -> Bool = true\n}\n";
+    assert!(has(&tc("GenCount", src), "E-COHERENCE-DUP"));
+}
+
+#[test]
+fn skolem_hkt_swapped_is_coherence_dup() {
+    // HKT (Monad-style) path: trait item returns `W<A>`, impl returns `W<B>`.
+    let src = "module M\ntrait MyM<W<_>> {\n  function combine<A, B>(self: W<A>, x: B) -> W<A>\n}\nenum Box<T> { B(T) }\nimpl MyM<Box<_>> {\n  function combine<A, B>(self: Box<A>, x: B) -> Box<B> = self\n}\n";
+    assert!(has(&tc("HktSwap", src), "E-COHERENCE-DUP"));
+}
+
+#[test]
+fn skolem_hkt_correct_passes() {
+    let src = "module M\ntrait MyM2<W<_>> {\n  function wrap<A>(x: A) -> W<A>\n}\nenum Box2<T> { B2(T) }\nimpl MyM2<Box2<_>> {\n  function wrap<A>(x: A) -> Box2<A> = B2(x)\n}\n";
+    assert!(
+        !has(&tc("HktOk", src), "E-COHERENCE-DUP"),
+        "correct HKT impl must not report a conformance error"
+    );
+}
+
+// ---- item 2: Eq/Ord instances + recursive structural resolution -----------
+
+#[test]
+fn eq_on_option_int_is_clean() {
+    let src = "module M\nexport function f(a: Option<Int>, b: Option<Int>) -> Bool = a == b\n";
+    assert!(
+        !has(&tc("EqOptInt", src), "E-NO-INSTANCE"),
+        "`==` on Option<Int> must resolve the std Eq<Option<A>> instance"
+    );
+}
+
+#[test]
+fn eq_on_option_without_eq_element_is_no_instance() {
+    // `Eq<Option<A>>` is conditional on `A: Eq`; `Missing` has no Eq.
+    let src = "module M\nenum Missing { M }\nexport function f(a: Option<Missing>, b: Option<Missing>) -> Bool = a == b\n";
+    assert!(has(&tc("EqOptNoEq", src), "E-NO-INSTANCE"));
+}
+
+#[test]
+fn ord_on_option_int_is_clean() {
+    let src = "module M\nexport function f(a: Option<Int>, b: Option<Int>) -> Bool = a < b\n";
+    assert!(!has(&tc("OrdOptInt", src), "E-NO-INSTANCE"));
+}
+
+#[test]
+fn eq_on_result_is_clean() {
+    let src = "module M\nexport function f(a: Result<Int, String>, b: Result<Int, String>) -> Bool = a == b\n";
+    assert!(!has(&tc("EqResult", src), "E-NO-INSTANCE"));
+}
+
+#[test]
+fn eq_on_tuple_with_non_eq_field_is_no_instance() {
+    // Composite structural eq is field-wise and requires each field Eq-eligible.
+    let src = "module M\nenum Missing { M }\nexport function f(a: (Int, Missing), b: (Int, Missing)) -> Bool = a == b\n";
+    assert!(has(&tc("EqTupNoEq", src), "E-NO-INSTANCE"));
+}
+
+// ---- item 3: expected/found wording ---------------------------------------
+
+#[test]
+fn mismatch_wording_expected_then_found() {
+    // `length` takes a String; `length(3)` must read "expected String, found Int".
+    let src = "module M\nimport Std.String (length)\nexport function f() -> Int = length(3)\n";
+    let msgs = type_messages("Wording", src);
+    assert!(
+        msgs.iter()
+            .any(|(c, m)| c == "E-TYPE-MISMATCH" && m.contains("expected `String`, found `Int`")),
+        "got {msgs:?}"
+    );
+}
+
+// ---- item 4: deep recursion never aborts (big-stack driver) ----------------
+
+#[test]
+fn deep_parens_through_analyze_is_clean_e_parse() {
+    // ~5000 nested parens exceed MAX_PARSE_DEPTH (1000). Run from an ORDINARY
+    // test thread: analyze() moves the deep work onto a 64 MiB-stack worker, so
+    // the depth limit yields a clean E-PARSE instead of a stack-overflow abort.
+    let depth = 5000;
+    let src = format!(
+        "module M\nexport function f() -> Int = {}1{}\n",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+    let (_t, r) = type_and_resolve_codes("DeepParens", &src);
+    assert!(has(&r, "E-PARSE"), "expected a clean E-PARSE, got {r:?}");
+}
+
+// ---- item 5: local annotation naming a declaration generic -----------------
+
+#[test]
+fn local_annotation_generic_param_ok() {
+    let src = "module M\nexport function f<T>(x: T) -> T {\n  let y: T = x\n  y\n}\n";
+    let codes = tc("LocalGenOk", src);
+    assert!(
+        !has(&codes, "E-TYPE-MISMATCH"),
+        "annotating a local with an in-scope generic must type-check: {codes:?}"
+    );
+}
+
+#[test]
+fn local_annotation_generic_param_mismatch() {
+    // `T` is rigid in the body; assigning `3` (Int) to `y: T` is a mismatch.
+    let src = "module M\nexport function f<T>(x: T) -> T {\n  let y: T = 3\n  x\n}\n";
+    assert!(has(&tc("LocalGenBad", src), "E-TYPE-MISMATCH"));
+}
+
+// ---- item 6: real fixity wiring (E-OP-UNKNOWN / E-OP-ASSOC at body-check) ---
+
+#[test]
+fn showcase_pipe_checks_clean() {
+    // The `|>` pipeline in examples/showcase flows through the real fixity path
+    // (see `showcase_checks_clean`); this focused fixture confirms a pipe into a
+    // multi-arg call is clean.
+    let src = "module M\nimport Std.Array (fold)\nexport function f(xs: Array<Int>) -> Int = xs |> fold(0, |acc, x| acc + x)\n";
+    let codes = tc("Pipe", src);
+    assert!(
+        !has(&codes, "E-OP-UNKNOWN") && !has(&codes, "E-ARITY") && !has(&codes, "E-TYPE-MISMATCH"),
+        "pipe should check clean via applyTo: {codes:?}"
+    );
+}
+
+#[test]
+fn undeclared_operator_is_e_op_unknown() {
+    let src = "module M\nexport function f(a: Int, b: Int) -> Int = a ?? b\n";
+    assert!(has(&tc("OpUnknown", src), "E-OP-UNKNOWN"));
+}
+
+#[test]
+fn same_prec_assoc_conflict_is_e_op_assoc() {
+    let src = "module M\nfunction lft(a: Int, b: Int) -> Int = a\nfunction rgt(a: Int, b: Int) -> Int = a\ninfixl 5 lft as <+\ninfixr 5 rgt as +>\nexport function f(a: Int, b: Int, c: Int) -> Int = a <+ b +> c\n";
+    assert!(has(&tc("OpAssoc", src), "E-OP-ASSOC"));
+}
+
+// ---- item 9: unresolved value names are errors ----------------------------
+
+#[test]
+fn unresolved_value_name_is_error() {
+    let src = "module M\nexport function f() -> Int = totallyBogusUndeclaredName\n";
+    assert!(has(&tc("UnresolvedVal", src), "E-PARSE"));
+}

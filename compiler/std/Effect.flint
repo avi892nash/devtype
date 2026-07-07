@@ -1,0 +1,14 @@
+module Std.Effect
+
+// A deferred computation — a plain thunk (docs/type-system §4). `main` is an
+// `Effect<Unit>`. The nominal head keys `impl Monad<Effect<_>>`.
+
+export foreign type Effect<T>
+
+// Run an effect, performing its side effects and yielding its value.
+export foreign function run<T>(e: Effect<T>) -> T
+
+// The Monad primitives for `Effect` (the normative lowering lives in the
+// compiler; these are the foreign hooks `impl Monad<Effect<_>>` delegates to).
+export foreign function effectPure<A>(x: A) -> Effect<A>
+export foreign function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>

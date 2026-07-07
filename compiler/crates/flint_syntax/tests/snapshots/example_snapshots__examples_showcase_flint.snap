@@ -280,6 +280,19 @@ Arrow
 Upper      Json
 Throws    
 Upper      JsError
+Foreign     [NL,SOL]
+Async     
+Function  
+Ident      fetchRemote
+LParen    
+Ident      raw
+Colon     
+Upper      String
+RParen    
+Arrow     
+Upper      User
+Throws    
+Upper      JsError
 Function    [NL,SOL]
 Ident      decodeUser
 LParen    

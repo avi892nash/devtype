@@ -1,0 +1,13 @@
+module Std.Meta
+
+// The `import.meta` analog: typed, no ambient global. `meta` is a foreign let
+// (a bodyless binding filled by the loader).
+
+export enum ModuleEnv {
+  export Browser,
+  export Node,
+}
+
+export type ModuleMeta = { export url: String, export env: ModuleEnv }
+
+export foreign let meta: ModuleMeta

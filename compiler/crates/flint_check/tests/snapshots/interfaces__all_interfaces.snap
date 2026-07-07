@@ -64,13 +64,92 @@ export function renderHome() -> Effect<Unit>
 ========== Std.Array ==========
 interface Std.Array
 
+import Std.Control (Eq)
+
+export type Array<T>
 export function first<T>(xs: Array<T>) -> Option<T>
 export function fold<A, B>(xs: Array<A>, init: B, f: ((B, A)) -> B) -> B
+export function map<A, B>(xs: Array<A>, f: (A) -> B) -> Array<B>
+export function filter<T>(xs: Array<T>, pred: (T) -> Bool) -> Array<T>
+export function push<T>(xs: Array<T>, value: T) -> Array<T>
+export function length<T>(xs: Array<T>) -> Int
+export function arrayEq<A>(xs: Array<A>, ys: Array<A>) -> Bool
+impl<A: Eq> Eq<Array<A>> {
+  function eq(self: Array<A>, other: Array<A>) -> Bool
+}
+
+========== Std.Console ==========
+interface Std.Console
+
+export function println(s: String) -> Effect<Unit>
+
+========== Std.Control ==========
+interface Std.Control
+
+export enum Ordering {
+  export Less,
+  export Equal,
+  export Greater,
+}
+export trait Eq<T> {
+  function eq(self: T, other: T) -> Bool
+}
+export trait Ord<T> {
+  function cmp(self: T, other: T) -> Ordering
+}
+export trait Show<T> {
+  function show(self: T) -> String
+}
+export trait Hash<T> {
+  function hash(self: T) -> Int
+}
+export trait Functor<F<_>> {
+  function map<A, B>(self: F<A>, f: (A) -> B) -> F<B>
+}
+export trait Monad<M<_>> {
+  function pure<A>(x: A) -> M<A>
+  function bind<A, B>(self: M<A>, f: (A) -> M<B>) -> M<B>
+  function then<A, B>(self: M<A>, next: M<B>) -> M<B>
+}
+impl Monad<Option<_>> {
+  function pure<A>(x: A) -> Option<A>
+  function bind<A, B>(self: Option<A>, f: (A) -> Option<B>) -> Option<B>
+}
+impl<E> Monad<Result<_, E>> {
+  function pure<A>(x: A) -> Result<A, E>
+  function bind<A, B>(self: Result<A, E>, f: (A) -> Result<B, E>) -> Result<B, E>
+}
+impl Monad<Effect<_>> {
+  function pure<A>(x: A) -> Effect<A>
+  function bind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
+}
+impl Monad<Promise<_>> {
+  function pure<A>(x: A) -> Promise<A>
+  function bind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>
+}
+
+========== Std.Effect ==========
+interface Std.Effect
+
+export type Effect<T>
+export function run<T>(e: Effect<T>) -> T
+export function effectPure<A>(x: A) -> Effect<A>
+export function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
 
 ========== Std.Except ==========
 interface Std.Except
 
 export type Except<T> = Result<T, JsError>
+
+========== Std.Exception ==========
+interface Std.Exception
+
+export function throw<E, A>(e: E) -> A throws E
+
+========== Std.Function ==========
+interface Std.Function
+
+export function applyTo<A, B>(x: A, f: (A) -> B) -> B
 
 ========== Std.Import ==========
 interface Std.Import
@@ -78,6 +157,21 @@ interface Std.Import
 export enum ImportError {
   export Fetch(JsError),
   export Timeout,
+}
+
+========== Std.Json ==========
+interface Std.Json
+
+import Std.Unknown (Unknown, DecodeError)
+
+export type Json
+export function stringify(j: Json) -> String
+export function parse(s: String) -> Json throws JsError
+export trait Encode<T> {
+  function encode(self: T) -> Json
+}
+export trait Decode<T> {
+  function decode(u: Unknown) -> T throws DecodeError
 }
 
 ========== Std.Meta ==========
@@ -90,22 +184,87 @@ export enum ModuleEnv {
 export type ModuleMeta = { export url: String, export env: ModuleEnv }
 export let meta: ModuleMeta
 
+========== Std.Number ==========
+interface Std.Number
+
+export function parseInt(s: String) -> Option<Int>
+export function intToString(n: Int) -> String
+export function numberToString(n: Number) -> String
+
+========== Std.Option ==========
+interface Std.Option
+
+import Std.Control (Eq, Ord, Ordering)
+
+export enum Option<T> {
+  export Some(T),
+  export None,
+}
+export function map<A, B>(self: Option<A>, f: (A) -> B) -> Option<B>
+export function andThen<A, B>(self: Option<A>, f: (A) -> Option<B>) -> Option<B>
+export function unwrapOr<A>(self: Option<A>, fallback: A) -> A
+export function isSome<A>(self: Option<A>) -> Bool
+export function okOr<A, E>(self: Option<A>, err: E) -> Result<A, E>
+impl<A: Eq> Eq<Option<A>> {
+  function eq(self: Option<A>, other: Option<A>) -> Bool
+}
+impl<A: Ord> Ord<Option<A>> {
+  function cmp(self: Option<A>, other: Option<A>) -> Ordering
+}
+
+========== Std.Promise ==========
+interface Std.Promise
+
+export type Promise<T>
+export function run(m: Promise<Unit>) -> Effect<Unit>
+export function all<T>(xs: Array<Promise<T>>) -> Promise<Array<T>>
+export function both<A, B>(a: Promise<A>, b: Promise<B>) -> Promise<(A, B)>
+export function promisePure<A>(x: A) -> Promise<A>
+export function promiseBind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>
+
 ========== Std.Ref ==========
 interface Std.Ref
 
 export type Ref<T>
 export function new<T>(value: T) -> Effect<Ref<T>>
 export function read<T>(r: Ref<T>) -> Effect<T>
+export function write<T>(r: Ref<T>, value: T) -> Effect<Unit>
 export function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>
+
+========== Std.Result ==========
+interface Std.Result
+
+import Std.Control (Eq)
+
+export enum Result<T, E> {
+  export Ok(T),
+  export Err(E),
+}
+export function map<A, B, E>(self: Result<A, E>, f: (A) -> B) -> Result<B, E>
+export function mapErr<A, E, F>(self: Result<A, E>, f: (E) -> F) -> Result<A, F>
+export function andThen<A, B, E>(self: Result<A, E>, f: (A) -> Result<B, E>) -> Result<B, E>
+export function unwrapOr<A, E>(self: Result<A, E>, fallback: A) -> A
+export function isOk<A, E>(self: Result<A, E>) -> Bool
+export function ok<A, E>(self: Result<A, E>) -> Option<A>
+impl<A: Eq, E: Eq> Eq<Result<A, E>> {
+  function eq(self: Result<A, E>, other: Result<A, E>) -> Bool
+}
 
 ========== Std.String ==========
 interface Std.String
 
 export function isEmpty(s: String) -> Bool
+export function length(s: String) -> Int
 export function concat(a: String, b: String) -> String
+export function split(s: String, sep: String) -> Array<String>
+export function trim(s: String) -> String
 
 ========== Std.Unknown ==========
 interface Std.Unknown
 
 export type Unknown
 export type DecodeError = { export message: String }
+export function asInt(u: Unknown) -> Option<Int>
+export function asString(u: Unknown) -> Option<String>
+export function asNumber(u: Unknown) -> Option<Number>
+export function field(u: Unknown, name: String) -> Unknown

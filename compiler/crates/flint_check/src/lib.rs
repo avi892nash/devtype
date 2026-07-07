@@ -23,12 +23,23 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+mod body;
+pub mod check;
 pub mod config;
 pub mod graph;
+pub mod hir;
 pub mod prelude;
 pub mod resolve;
 
 pub use api::{analyze, Analysis};
+pub use check::{
+    check_types, FnSig, GenericInfo, InstanceRow, InstanceTable, SigTable, Signature, TraitSig,
+    TypeInfo,
+};
 pub use config::{Config, ConfigError, ConfigWarning};
 pub use graph::{Module, ModuleGraph, ModuleId};
+pub use hir::{
+    DeferKind, DeferredSite, DictReq, HirTables, LitVal, Resolution, TypedDecl, TypedMethod,
+    TypedProject,
+};
 pub use resolve::{DefId, DefInfo, DefKind, Res, Resolved};

@@ -1,0 +1,68 @@
+module Std.Option
+
+import Std.Control (Eq, Ord, Ordering)
+
+// The absence type — replaces every null/undefined (docs/type-system §3.1).
+// Its head constructor is the coherence key for `impl Monad<Option<_>>`.
+
+export enum Option<T> {
+  export Some(T),
+  export None,
+}
+
+// Pure, self-contained bodies (own constructors only — no import cycles).
+export function map<A, B>(self: Option<A>, f: (A) -> B) -> Option<B> = match self {
+  Some(x) => Some(f(x)),
+  None => None,
+}
+
+export function andThen<A, B>(self: Option<A>, f: (A) -> Option<B>) -> Option<B> = match self {
+  Some(x) => f(x),
+  None => None,
+}
+
+export function unwrapOr<A>(self: Option<A>, fallback: A) -> A = match self {
+  Some(x) => x,
+  None => fallback,
+}
+
+export function isSome<A>(self: Option<A>) -> Bool = match self {
+  Some(_) => true,
+  None => false,
+}
+
+// Bridges into Result use its constructors, so they are foreign (bodyless):
+// keeping the body here would force `import Std.Result`, and Result's own
+// bridge back into Option would then be an import cycle.
+export foreign function okOr<A, E>(self: Option<A>, err: E) -> Result<A, E>
+
+// Generic Eq / Ord live in Option's own defining module (coherence-legal: the
+// head type's module may host the impl). `Eq<Option<A>>` is CONDITIONAL on
+// `A: Eq` — comparing `Option<T>` requires `T: Eq` too (the checker resolves the
+// instance recursively over the type argument).
+impl<A: Eq> Eq<Option<A>> {
+  function eq(self: Option<A>, other: Option<A>) -> Bool = match self {
+    Some(x) => match other {
+      Some(y) => x == y,
+      None => false,
+    },
+    None => match other {
+      Some(_) => false,
+      None => true,
+    },
+  }
+}
+
+// Standard Option ordering: `None < Some(_)`, and `Some` compares by payload.
+impl<A: Ord> Ord<Option<A>> {
+  function cmp(self: Option<A>, other: Option<A>) -> Ordering = match self {
+    None => match other {
+      None => Equal,
+      Some(_) => Less,
+    },
+    Some(x) => match other {
+      None => Greater,
+      Some(y) => x.cmp(y),
+    },
+  }
+}

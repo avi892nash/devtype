@@ -24,7 +24,7 @@ fn all_interfaces() -> BTreeMap<String, String> {
     let roots = vec![
         root.join("examples/app"),
         root.join("examples/ffi"),
-        root.join("compiler/std-stub"),
+        root.join("compiler/std"),
     ];
     analyze(&config, &roots, &interner).interfaces
 }

@@ -3,3 +3,4 @@
 // function body is fine — the Flint side is Except-typed, so the
 // generated firewall reifies the throw into Err(JsError).
 export const jsonParse = (s) => JSON.parse(s);
+export const fetchRemote = async (raw) => ({ id: 1, name: raw, email: { tag: "None" } });

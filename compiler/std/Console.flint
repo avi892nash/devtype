@@ -1,0 +1,7 @@
+module Std.Console
+
+// Console output as a typed effect (docs/type-system §4). `println` yields an
+// `Effect<Unit>`: nothing prints until the effect is run. Part of the
+// auto-imported prelude.
+
+export foreign function println(s: String) -> Effect<Unit>

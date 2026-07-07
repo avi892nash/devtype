@@ -1,0 +1,9 @@
+module Std.Number
+
+// Numeric parsing and rendering. Foreign-backed (JS `Number`/`parseInt`).
+// `parseInt` returns `Option<Int>` — absence is typed, never `NaN`. All three
+// are part of the auto-imported prelude.
+
+export foreign function parseInt(s: String) -> Option<Int>
+export foreign function intToString(n: Int) -> String
+export foreign function numberToString(n: Number) -> String

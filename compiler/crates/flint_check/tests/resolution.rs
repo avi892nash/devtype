@@ -27,7 +27,7 @@ fn cfg() -> Config {
 fn app_resolves_clean() {
     let root = repo_root();
     let interner = Interner::new();
-    let roots = vec![root.join("examples/app"), root.join("compiler/std-stub")];
+    let roots = vec![root.join("examples/app"), root.join("compiler/std")];
     let a = analyze(&cfg(), &roots, &interner);
     assert!(a.errors().is_empty(), "unexpected errors: {:?}", a.errors());
 }
@@ -36,7 +36,7 @@ fn app_resolves_clean() {
 fn ffi_resolves_clean() {
     let root = repo_root();
     let interner = Interner::new();
-    let roots = vec![root.join("examples/ffi"), root.join("compiler/std-stub")];
+    let roots = vec![root.join("examples/ffi"), root.join("compiler/std")];
     let a = analyze(&cfg(), &roots, &interner);
     assert!(a.errors().is_empty(), "ffi errors: {:?}", a.errors());
 }
@@ -54,7 +54,7 @@ fn showcase_resolves_clean() {
         scratch.join("showcase.flint"),
     )
     .unwrap();
-    let roots = vec![scratch.clone(), root.join("compiler/std-stub")];
+    let roots = vec![scratch.clone(), root.join("compiler/std")];
     let a = analyze(&cfg(), &roots, &interner);
     let _ = std::fs::remove_dir_all(&scratch);
     assert!(a.errors().is_empty(), "showcase errors: {:?}", a.errors());
@@ -66,8 +66,8 @@ fn showcase_resolves_clean() {
 #[test]
 fn discovery_order_is_deterministic() {
     let root = repo_root();
-    let a_roots = vec![root.join("examples/ffi"), root.join("compiler/std-stub")];
-    let b_roots = vec![root.join("compiler/std-stub"), root.join("examples/ffi")];
+    let a_roots = vec![root.join("examples/ffi"), root.join("compiler/std")];
+    let b_roots = vec![root.join("compiler/std"), root.join("examples/ffi")];
     let ia = {
         let interner = Interner::new();
         analyze(&cfg(), &a_roots, &interner).interfaces

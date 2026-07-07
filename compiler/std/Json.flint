@@ -1,0 +1,19 @@
+module Std.Json
+
+import Std.Unknown (Unknown, DecodeError)
+
+// Opaque JSON value plus the derivable codec traits (docs/type-system §deriving).
+// `derive impl Encode<T>` / `Decode<T>` generate straight-line implementations.
+
+export foreign type Json
+
+export foreign function stringify(j: Json) -> String
+export foreign function parse(s: String) -> Json throws JsError
+
+export trait Encode<T> {
+  function encode(self: T) -> Json
+}
+
+export trait Decode<T> {
+  function decode(u: Unknown) -> T throws DecodeError
+}

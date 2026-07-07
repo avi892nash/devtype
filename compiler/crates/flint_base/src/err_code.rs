@@ -45,6 +45,31 @@ pub enum ErrCode {
     /// assigns no code.
     MatchExhaust,
 
+    // ---- Body type checking (M4 slice B; compiler extensions) -----------
+    // The type-system spec (`docs/type-system-and-errors.md`) mandates
+    // per-declaration body checking ("the types you read are the types that are
+    // checked") but assigns NO codes to body-level type errors. These are
+    // documented compiler extensions, the type-checking analog of `E-PARSE`.
+    /// A unification failure: two incompatible types met (a bad call argument,
+    /// return value, `if`-branch, array element, record field, interpolation
+    /// part, arithmetic operand, generic instantiation, or pattern).
+    TypeMismatch,
+    /// A call/constructor/method passed the wrong number of arguments, or a
+    /// pattern bound the wrong number of variant fields.
+    Arity,
+    /// A required trait instance is missing (`==`/`!=` needs `Eq`, `<`/`<=` etc.
+    /// need `Ord`, or a generic call's `T: Trait` bound is unsatisfied).
+    NoInstance,
+    /// A field access or method call names no field or method of a known type.
+    UnknownField,
+    /// A method call resolves to more than one candidate (ambiguous UFCS/trait).
+    AmbiguousMethod,
+    /// A lambda parameter's type cannot be inferred (unannotated, no expected
+    /// type).
+    LambdaInfer,
+    /// A cross-module access of a record field that is not `export`ed.
+    PrivateField,
+
     // ---- Effects & purity (docs/monads-and-effects.md) ------------------
     /// `throws` used outside a context that may propagate it.
     /// `docs/monads-and-effects.md` §effect-coloring.
@@ -203,6 +228,13 @@ impl ErrCode {
     pub const ALL: &'static [ErrCode] = &[
         ErrCode::Parse,
         ErrCode::MatchExhaust,
+        ErrCode::TypeMismatch,
+        ErrCode::Arity,
+        ErrCode::NoInstance,
+        ErrCode::UnknownField,
+        ErrCode::AmbiguousMethod,
+        ErrCode::LambdaInfer,
+        ErrCode::PrivateField,
         ErrCode::ThrowsCtx,
         ErrCode::TryPure,
         ErrCode::QMarkCtx,
@@ -256,6 +288,13 @@ impl ErrCode {
         match self {
             ErrCode::Parse => "E-PARSE",
             ErrCode::MatchExhaust => "E-MATCH-EXHAUST",
+            ErrCode::TypeMismatch => "E-TYPE-MISMATCH",
+            ErrCode::Arity => "E-ARITY",
+            ErrCode::NoInstance => "E-NO-INSTANCE",
+            ErrCode::UnknownField => "E-UNKNOWN-FIELD",
+            ErrCode::AmbiguousMethod => "E-AMBIGUOUS-METHOD",
+            ErrCode::LambdaInfer => "E-LAMBDA-INFER",
+            ErrCode::PrivateField => "E-PRIVATE-FIELD",
             ErrCode::ThrowsCtx => "E-THROWS-CTX",
             ErrCode::TryPure => "E-TRY-PURE",
             ErrCode::QMarkCtx => "E-QMARK-CTX",
@@ -320,6 +359,13 @@ impl ErrCode {
 
             ErrCode::Parse
             | ErrCode::MatchExhaust
+            | ErrCode::TypeMismatch
+            | ErrCode::Arity
+            | ErrCode::NoInstance
+            | ErrCode::UnknownField
+            | ErrCode::AmbiguousMethod
+            | ErrCode::LambdaInfer
+            | ErrCode::PrivateField
             | ErrCode::ThrowsCtx
             | ErrCode::TryPure
             | ErrCode::QMarkCtx
@@ -364,10 +410,22 @@ impl ErrCode {
 
     /// Whether this code is assigned by the Flint spec (`true`) or is a
     /// documented compiler extension the spec describes but assigns no code to
-    /// (`false`). The only two extensions are [`ErrCode::Parse`] and
-    /// [`ErrCode::MatchExhaust`].
+    /// (`false`). The extensions are [`ErrCode::Parse`], [`ErrCode::MatchExhaust`],
+    /// and the M4 body-type-checking family (the spec mandates per-declaration
+    /// body checking but assigns no code to a plain type mismatch).
     pub fn spec_cited(self) -> bool {
-        !matches!(self, ErrCode::Parse | ErrCode::MatchExhaust)
+        !matches!(
+            self,
+            ErrCode::Parse
+                | ErrCode::MatchExhaust
+                | ErrCode::TypeMismatch
+                | ErrCode::Arity
+                | ErrCode::NoInstance
+                | ErrCode::UnknownField
+                | ErrCode::AmbiguousMethod
+                | ErrCode::LambdaInfer
+                | ErrCode::PrivateField
+        )
     }
 }
 

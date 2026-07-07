@@ -19,8 +19,12 @@
 #![forbid(unsafe_code)]
 
 pub mod fli;
+pub mod ty;
 
 pub use fli::{
     derive_block_interface, derive_interface, interface_hash, parse_interface, Interface,
     InterfaceParseError,
+};
+pub use ty::{
+    unify, CtorParamId, Kind, Subst, Ty, TyPrinter, TyVarId, TypeError, TypeErrorKind, Unifier,
 };

@@ -1,0 +1,55 @@
+module Std.Result
+
+import Std.Control (Eq)
+
+// Recoverable failure (docs/type-system §3.2). Nominal head = coherence key
+// for `impl<E> Monad<Result<_, E>>`.
+
+export enum Result<T, E> {
+  export Ok(T),
+  export Err(E),
+}
+
+export function map<A, B, E>(self: Result<A, E>, f: (A) -> B) -> Result<B, E> = match self {
+  Ok(x) => Ok(f(x)),
+  Err(e) => Err(e),
+}
+
+export function mapErr<A, E, F>(self: Result<A, E>, f: (E) -> F) -> Result<A, F> = match self {
+  Ok(x) => Ok(x),
+  Err(e) => Err(f(e)),
+}
+
+export function andThen<A, B, E>(self: Result<A, E>, f: (A) -> Result<B, E>) -> Result<B, E> = match self {
+  Ok(x) => f(x),
+  Err(e) => Err(e),
+}
+
+export function unwrapOr<A, E>(self: Result<A, E>, fallback: A) -> A = match self {
+  Ok(x) => x,
+  Err(_) => fallback,
+}
+
+export function isOk<A, E>(self: Result<A, E>) -> Bool = match self {
+  Ok(_) => true,
+  Err(_) => false,
+}
+
+// Bridge into Option uses Some/None — foreign to avoid an Option<->Result cycle.
+export foreign function ok<A, E>(self: Result<A, E>) -> Option<A>
+
+// Generic equality for Result, hosted in the head type's module. CONDITIONAL on
+// both parameters: `Eq<Result<A, E>>` needs `A: Eq` and `E: Eq` (resolved
+// recursively over both type arguments).
+impl<A: Eq, E: Eq> Eq<Result<A, E>> {
+  function eq(self: Result<A, E>, other: Result<A, E>) -> Bool = match self {
+    Ok(x) => match other {
+      Ok(y) => x == y,
+      Err(_) => false,
+    },
+    Err(e) => match other {
+      Ok(_) => false,
+      Err(f) => e == f,
+    },
+  }
+}

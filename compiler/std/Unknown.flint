@@ -1,0 +1,14 @@
+module Std.Unknown
+
+// The sanctioned unknown-shape crossing (docs/foreign-functions §4). JSON /
+// foreign values arrive as opaque `Unknown` and are narrowed by decoders.
+
+export foreign type Unknown
+
+export type DecodeError = { export message: String }
+
+// Narrowing accessors (return Option — absence is typed, never null).
+export foreign function asInt(u: Unknown) -> Option<Int>
+export foreign function asString(u: Unknown) -> Option<String>
+export foreign function asNumber(u: Unknown) -> Option<Number>
+export foreign function field(u: Unknown, name: String) -> Unknown

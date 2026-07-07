@@ -1,0 +1,25 @@
+module Std.Array
+
+import Std.Control (Eq)
+
+// The immutable, homogeneous sequence. Backed by JS arrays in the companion;
+// every operation returns a fresh value (no in-place mutation).
+
+export foreign type Array<T>
+
+export foreign function first<T>(xs: Array<T>) -> Option<T>
+export foreign function fold<A, B>(xs: Array<A>, init: B, f: (B, A) -> B) -> B
+export foreign function map<A, B>(xs: Array<A>, f: (A) -> B) -> Array<B>
+export foreign function filter<T>(xs: Array<T>, pred: (T) -> Bool) -> Array<T>
+export foreign function push<T>(xs: Array<T>, value: T) -> Array<T>
+export foreign function length<T>(xs: Array<T>) -> Int
+
+// Element-wise structural equality, backed by the companion. The comparator is
+// threaded by the runtime dictionary (M6); the signature is what M4 checks.
+export foreign function arrayEq<A>(xs: Array<A>, ys: Array<A>) -> Bool
+
+// Generic `Eq<Array<A>>`, hosted in the head type's module, CONDITIONAL on
+// `A: Eq` (resolved recursively over the element type).
+impl<A: Eq> Eq<Array<A>> {
+  function eq(self: Array<A>, other: Array<A>) -> Bool = arrayEq(self, other)
+}

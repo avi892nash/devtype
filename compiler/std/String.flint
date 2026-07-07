@@ -1,0 +1,9 @@
+module Std.String
+
+// UTF-16 text operations. All foreign-backed (String is a JS primitive).
+
+export foreign function isEmpty(s: String) -> Bool
+export foreign function length(s: String) -> Int
+export foreign function concat(a: String, b: String) -> String
+export foreign function split(s: String, sep: String) -> Array<String>
+export foreign function trim(s: String) -> String

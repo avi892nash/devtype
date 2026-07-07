@@ -47,9 +47,10 @@ use crate::config::{same_or_under, Config};
 use crate::graph::{ModuleGraph, ModuleId, ModuleSource};
 use crate::prelude;
 
-/// A stable identity for a declared name (the M4 checker seam).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct DefId(pub u32);
+/// A stable identity for a declared name (the M4 checker seam). Defined in
+/// `flint_base` so `flint_types`' `Ty` can key its nominal heads on it; the
+/// resolver owns the real def table these ids index into.
+pub use flint_base::DefId;
 
 /// What sort of thing a [`DefId`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

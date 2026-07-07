@@ -1,0 +1,18 @@
+module Std.Promise
+
+// Cold, native Promises (docs/monads-and-effects §5): a re-runnable description
+// of an asynchronous computation. The head keys `impl Monad<Promise<_>>`.
+
+export foreign type Promise<T>
+
+// Fire a Promise from an Effect context (event handlers, `main`).
+export foreign function run(m: Promise<Unit>) -> Effect<Unit>
+
+// Parallel composition (native Promise.all under the hood).
+export foreign function all<T>(xs: Array<Promise<T>>) -> Promise<Array<T>>
+export foreign function both<A, B>(a: Promise<A>, b: Promise<B>) -> Promise<(A, B)>
+
+// The Monad primitives for `Promise` (foreign hooks `impl Monad<Promise<_>>`
+// delegates to; the normative async lowering lives in the compiler).
+export foreign function promisePure<A>(x: A) -> Promise<A>
+export foreign function promiseBind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>

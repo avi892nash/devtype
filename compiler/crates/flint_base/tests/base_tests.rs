@@ -256,7 +256,7 @@ fn err_code_inventory_is_sane() {
 fn err_code_inventory_count() {
     // Guards against accidental additions/removals. Update deliberately when
     // the spec grows a new diagnostic.
-    assert_eq!(ErrCode::ALL.len(), 48, "unexpected ErrCode inventory size");
+    assert_eq!(ErrCode::ALL.len(), 55, "unexpected ErrCode inventory size");
 
     let warnings = ErrCode::ALL
         .iter()
@@ -286,9 +286,10 @@ fn err_code_severity_agrees_with_prefix() {
 
 #[test]
 fn err_code_extensions_are_the_only_uncited() {
-    // E-PARSE and E-MATCH-EXHAUST are compiler extensions: the spec describes
-    // the rule but assigns no code. They must be the ONLY variants without a
-    // spec citation; every other code is spec-assigned.
+    // E-PARSE, E-MATCH-EXHAUST, and the M4 body-type-checking family are
+    // compiler extensions: the spec describes the rule but assigns no code.
+    // They must be the ONLY variants without a spec citation; every other code
+    // is spec-assigned.
     let uncited: Vec<&str> = ErrCode::ALL
         .iter()
         .filter(|c| !c.spec_cited())
@@ -296,7 +297,17 @@ fn err_code_extensions_are_the_only_uncited() {
         .collect();
     assert_eq!(
         uncited,
-        vec!["E-PARSE", "E-MATCH-EXHAUST"],
-        "the compiler extensions must be exactly E-PARSE and E-MATCH-EXHAUST"
+        vec![
+            "E-PARSE",
+            "E-MATCH-EXHAUST",
+            "E-TYPE-MISMATCH",
+            "E-ARITY",
+            "E-NO-INSTANCE",
+            "E-UNKNOWN-FIELD",
+            "E-AMBIGUOUS-METHOD",
+            "E-LAMBDA-INFER",
+            "E-PRIVATE-FIELD",
+        ],
+        "the compiler extensions must be exactly E-PARSE, E-MATCH-EXHAUST, and the M4 body family"
     );
 }

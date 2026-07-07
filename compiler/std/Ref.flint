@@ -1,9 +1,11 @@
 module Std.Ref
 
-// Minimal M3 stub — signatures only (foreign = bodyless source). Replaced in M4.
+// The ONLY source of mutation in the language (docs/type-system §5). Every
+// operation returns an `Effect`, so `Ref` is unusable from a pure function.
 
 export foreign type Ref<T>
 
 export foreign function new<T>(value: T) -> Effect<Ref<T>>
 export foreign function read<T>(r: Ref<T>) -> Effect<T>
+export foreign function write<T>(r: Ref<T>, value: T) -> Effect<Unit>
 export foreign function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>

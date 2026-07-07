@@ -72,6 +72,7 @@ function parseLevel(raw: String) -> Result<Int, String> {
 // Except<Json> = Result<Json, JsError>. Implemented by the sibling
 // companion file showcase.ffi.js (Flint's one FFI mechanism).
 foreign function jsonParse(s: String) -> Json throws JsError
+foreign async function fetchRemote(raw: String) -> User throws JsError
 
 function decodeUser(raw: String) -> Except<User> {
   let json = (try jsonParse(raw))?    // discharge the color, then ?

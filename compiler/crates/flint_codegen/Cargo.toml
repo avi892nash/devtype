@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 flint_base = { workspace = true }
+flint_syntax = { workspace = true }
+flint_types = { workspace = true }
+flint_check = { workspace = true }

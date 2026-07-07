@@ -207,10 +207,7 @@
     </div>
     <div class="rpane active" id="rpane-diagnostics"><div class="empty">Run to see diagnostics.</div></div>
     <div class="rpane" id="rpane-interfaces"><div class="empty">Run to see interfaces.</div></div>
-    <div class="rpane" id="rpane-js">
-      <div class="hint">What the compiler will emit — coming with codegen.</div>
-      <div class="empty">Code generation lands at milestone M7.</div>
-    </div>
+    <div class="rpane" id="rpane-js"><div class="empty">Run to see emitted JavaScript.</div></div>
   </section>
 </main>
 
@@ -389,6 +386,7 @@ async function runCompile() {
   const ms = Math.round(performance.now() - t0);
   renderDiagnostics(data.diagnostics || []);
   renderInterfaces(data.interfaces || []);
+  renderJs(data.js || []);
   const errors = (data.diagnostics || []).filter((d) => d.severity === "error").length;
   const warnings = (data.diagnostics || []).filter((d) => d.severity === "warning").length;
   document.getElementById("counts").innerHTML =
@@ -445,6 +443,21 @@ function renderInterfaces(ifaces) {
     const box = document.createElement("div");
     box.className = "iface";
     box.innerHTML = "<h3>" + esc(it.module) + "</h3><pre>" + esc(it.fli) + "</pre>";
+    pane.appendChild(box);
+  });
+}
+
+function renderJs(mods) {
+  const pane = document.getElementById("rpane-js");
+  if (!mods.length) {
+    pane.innerHTML = '<div class="empty">No JavaScript (fix errors first — codegen needs a clean check).</div>';
+    return;
+  }
+  pane.innerHTML = '<div class="hint">Emitted ES modules (one per module):</div>';
+  mods.forEach((m) => {
+    const box = document.createElement("div");
+    box.className = "iface";
+    box.innerHTML = "<h3>" + esc(m.module) + "</h3><pre>" + esc(m.code) + "</pre>";
     pane.appendChild(box);
   });
 }

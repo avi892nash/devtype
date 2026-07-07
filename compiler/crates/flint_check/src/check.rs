@@ -62,6 +62,11 @@ pub struct TypeInfo {
     pub diags: Vec<Diagnostic>,
     /// The typed HIR produced by slice-B body checking.
     pub typed: crate::hir::TypedProject,
+    /// Per-module fixity-**reassociated** ASTs — the exact arenas the body
+    /// checker walked, so their [`ExprId`]s line up with [`crate::hir::HirTables`]
+    /// (M7 codegen consumes both). User-operator chains (`a |> f`) are already
+    /// rewritten to `applyTo(a, f)` call trees here.
+    pub reassociated: std::collections::HashMap<ModuleId, flint_syntax::ast::Ast>,
 }
 
 impl TypeInfo {
@@ -239,6 +244,7 @@ fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
         names,
         diags: ck.diags,
         typed,
+        reassociated: reassoc,
     }
 }
 

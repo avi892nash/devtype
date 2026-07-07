@@ -49,6 +49,29 @@ fn clean_single_file_succeeds_with_interface() {
         ifaces[0]["fli"].as_str().unwrap().contains("greet"),
         "interface should mention greet: {v}"
     );
+    // A clean compile also carries emitted JS for the user module.
+    let js = v["js"].as_array().unwrap();
+    assert_eq!(js.len(), 1, "one user module JS: {v}");
+    assert_eq!(js[0]["module"], json!("Play.Main"));
+    let code = js[0]["code"].as_str().unwrap();
+    assert!(
+        code.contains("function greet(name)") && code.contains("export { greet };"),
+        "emitted JS should define and export greet: {code}"
+    );
+}
+
+#[test]
+fn errors_yield_no_js_output() {
+    let r = router();
+    let src =
+        "module Play.Main\nimport Std.String (length)\nexport function f() -> Int = length(42)\n";
+    let (status, v) = post_compile(&r, json!([{ "name": "Main.flint", "content": src }]));
+    assert_eq!(status, 200);
+    assert_eq!(v["success"], json!(false));
+    assert!(
+        v["js"].as_array().unwrap().is_empty(),
+        "no JS is emitted for a failing check: {v}"
+    );
 }
 
 #[test]

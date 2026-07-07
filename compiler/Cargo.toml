@@ -35,3 +35,4 @@ flint_base = { path = "crates/flint_base" }
 flint_syntax = { path = "crates/flint_syntax" }
 flint_types = { path = "crates/flint_types" }
 flint_check = { path = "crates/flint_check" }
+flint_codegen = { path = "crates/flint_codegen" }

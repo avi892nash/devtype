@@ -12,4 +12,5 @@ path = "src/main.rs"
 flint_base = { workspace = true }
 flint_syntax = { workspace = true }
 flint_check = { workspace = true }
+flint_codegen = { workspace = true }
 serde_json = { workspace = true }

@@ -1,0 +1,658 @@
+//! M7 slice-A codegen tests: per-construct snapshots (string assertions) plus a
+//! semantic harness that emits an effect-free fixture and runs it under `node`.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use flint_base::Interner;
+use flint_check::{analyze, check_types, Config};
+use flint_codegen::emit_module;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn cfg() -> Config {
+    Config::load(&repo_root().join("flint.json")).unwrap().0
+}
+
+fn std_root() -> PathBuf {
+    repo_root().join("compiler/std")
+}
+
+fn hash(s: &str) -> u64 {
+    let mut h = 1469598103934665603u64;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
+/// Emit `module_path` (declared inside `src`) to JS, running the full pipeline
+/// over the fixture + std/. Returns the emitted module string.
+fn emit(name: &str, module_path: &str, src: &str) -> String {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-cg-{}-{}-{}",
+        name,
+        std::process::id(),
+        hash(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mid = *a
+        .graph
+        .by_path
+        .get(module_path)
+        .unwrap_or_else(|| panic!("module `{module_path}` not found"));
+    let js = emit_module(&a, &ti, &interner, mid);
+    let _ = std::fs::remove_dir_all(&scratch);
+    js
+}
+
+fn assert_has(js: &str, needle: &str) {
+    assert!(js.contains(needle), "expected `{needle}` in:\n{js}");
+}
+
+fn assert_lacks(js: &str, needle: &str) {
+    assert!(!js.contains(needle), "did not expect `{needle}` in:\n{js}");
+}
+
+/// Emit `module_path` (declared in `src`, single file `<name>.flint`), wire the
+/// real runtime next to it, and run `driver` (an ES module in the same dir that
+/// imports `./<name>.js`) under `node`. Returns node's stdout; panics with the
+/// emitted JS on any node failure.
+fn emit_and_run(name: &str, module_path: &str, src: &str, driver: &str) -> String {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-cg-run-{}-{}-{}",
+        name,
+        std::process::id(),
+        hash(src)
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mid = *a
+        .graph
+        .by_path
+        .get(module_path)
+        .unwrap_or_else(|| panic!("module `{module_path}` not found"));
+    let js = emit_module(&a, &ti, &interner, mid);
+
+    std::fs::write(scratch.join(format!("{name}.js")), &js).unwrap();
+    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
+    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
+    std::fs::write(scratch.join("driver.mjs"), driver).unwrap();
+
+    let out = Command::new("node")
+        .arg(scratch.join("driver.mjs"))
+        .output()
+        .expect("node must be installed to run the codegen semantic harness");
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        out.status.success(),
+        "node run failed.\nEMITTED:\n{js}\nSTDOUT:{stdout}\nSTDERR:{stderr}"
+    );
+    stdout
+}
+
+// ============================================================================
+// Per-construct snapshots
+// ============================================================================
+
+#[test]
+fn enum_tagged_constructors() {
+    let js = emit(
+        "Shapes",
+        "Shapes",
+        "module Shapes\n\
+         export enum Shape {\n\
+           Circle(Number),\n\
+           Rect(Number, Number),\n\
+           Origin,\n\
+         }\n",
+    );
+    assert_has(&js, "const Circle = (_0) => ({ tag: \"Circle\", _0 });");
+    assert_has(&js, "const Rect = (_0, _1) => ({ tag: \"Rect\", _0, _1 });");
+    assert_has(&js, "const Origin = { tag: \"Origin\" };");
+    assert_has(&js, "export { Circle, Rect, Origin };");
+}
+
+#[test]
+fn match_flat_guardfree_uses_switch() {
+    // The common flat case — guard-free, one arm per tag, irrefutable payload
+    // binders — stays on the `switch (v.tag)` fast path (the golden relies on
+    // this shape).
+    let js = emit(
+        "M",
+        "M",
+        "module M\n\
+         enum Shape { Circle(Number), Rect(Number, Number) }\n\
+         export function area(self: Shape) -> Number {\n\
+           match self {\n\
+             Circle(r) => 3.14159 * r * r,\n\
+             Rect(w, h) => w * h,\n\
+           }\n\
+         }\n",
+    );
+    assert_has(&js, "switch (self.tag) {");
+    assert_has(&js, "case \"Circle\": {");
+    assert_has(&js, "const r = self._0;");
+    assert_has(&js, "const w = self._0, h = self._1;");
+}
+
+#[test]
+fn match_switch_with_guard_and_binders() {
+    // A guard (and/or a repeated tag) disqualifies the `switch` fast path,
+    // because a switch's fall-through would run the WRONG arm when a guard
+    // fails. This fixture is arranged so a naive switch would fall through the
+    // failed-guard `Circle` case straight into the next case body: the guarded
+    // `Circle` arm is followed by a DIFFERENT tag (`Rect`) and then a `Circle`
+    // fallback. Only correct sequential arm testing yields "otherCircle".
+    let src = "module M\n\
+         export enum Shape { Circle(Number), Rect(Number, Number) }\n\
+         export function label(self: Shape) -> String {\n\
+           match self {\n\
+             Circle(r) if r > 0.0 => \"posCircle\",\n\
+             Rect(w, h) => \"rect\",\n\
+             Circle(r) => \"otherCircle\",\n\
+           }\n\
+         }\n";
+    let js = emit("M", "M", src);
+    // General path: no `switch`, sequential `if`s testing `.tag`, with the
+    // payload binder bound BEFORE the guard is evaluated (per-arm block scope).
+    assert_lacks(&js, "switch (");
+    assert_has(&js, "if (self.tag === \"Circle\") {");
+    assert_has(&js, "const r = self._0;");
+    assert_has(&js, "if ((r > 0.0)) {");
+    assert!(!js.contains("M7B"), "no placeholders:\n{js}");
+
+    let driver = "import { label, Circle, Rect } from './M.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(label(Circle(2.0)), 'posCircle');\n\
+       assert.equal(label(Circle(-1.0)), 'otherCircle');\n\
+       assert.equal(label(Rect(3.0, 4.0)), 'rect');\n\
+       console.log('OK');\n";
+    let out = emit_and_run("M", "M", src, driver);
+    assert!(out.contains("OK"), "{out}");
+}
+
+// ---- decision-tree lowering: the three review blockers -----------------
+
+#[test]
+fn match_guarded_variant_falls_to_correct_arm() {
+    // BLOCKER 1: a guarded variant arm whose guard fails must NOT fall through
+    // to a neighbouring arm of a different tag. A(-1) must reach the later
+    // A-arm ("otherA"), never B.
+    let src = "module G\n\
+         export enum E { A(Int), B(Int) }\n\
+         export function classify(e: E) -> String {\n\
+           match e {\n\
+             A(x) if x > 0 => \"posA\",\n\
+             B(y) => \"B\",\n\
+             A(x) => \"otherA\",\n\
+           }\n\
+         }\n";
+    let driver = "import { classify, A, B } from './G.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(classify(A(-1)), 'otherA');\n\
+       assert.equal(classify(A(5)), 'posA');\n\
+       assert.equal(classify(B(9)), 'B');\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("G", "G", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_nested_literal_payload_is_tested() {
+    // BLOCKER 2: `Wrap(0)` must actually test the payload literal; Wrap(5)
+    // must skip it and reach `Wrap(x) => "nonzero"`.
+    let src = "module N\n\
+         export enum E { Wrap(Int), Nada }\n\
+         export function f(e: E) -> String {\n\
+           match e {\n\
+             Wrap(0) => \"zero\",\n\
+             Wrap(x) => \"nonzero\",\n\
+             Nada => \"nada\",\n\
+           }\n\
+         }\n";
+    let js = emit("N", "N", src);
+    assert_has(&js, "e.tag === \"Wrap\" && e._0 === 0");
+    let driver = "import { f, Wrap, Nada } from './N.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(f(Wrap(5)), 'nonzero');\n\
+       assert.equal(f(Wrap(0)), 'zero');\n\
+       assert.equal(f(Nada), 'nada');\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("N", "N", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_nested_binders_in_tuple_are_bound() {
+    // BLOCKER 3: `(Some(a), b) => a + b` must bind `a` from the nested variant
+    // payload (no ReferenceError), and (None, b) must fall to its own arm.
+    let src = "module P\n\
+         export function f(p: (Option<Int>, Int)) -> Int {\n\
+           match p {\n\
+             (Some(a), b) => a + b,\n\
+             (None, b) => b,\n\
+           }\n\
+         }\n";
+    let js = emit("P", "P", src);
+    assert_has(&js, "const a = p[0]._0;");
+    assert!(!js.contains("M7B"), "no placeholders:\n{js}");
+    let driver = "import { f } from './P.js';\n\
+       import assert from 'node:assert/strict';\n\
+       const Some = (x) => ({ tag: 'Some', _0: x }), None = { tag: 'None' };\n\
+       assert.equal(f([Some(3), 4]), 7);\n\
+       assert.equal(f([None, 4]), 4);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("P", "P", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_record_subpattern() {
+    let src = "module RP\n\
+         export function f(p: { x: Int, y: Int }) -> Int {\n\
+           match p {\n\
+             { x: 0, y } => y,\n\
+             { x, .. } => x,\n\
+           }\n\
+         }\n";
+    let js = emit("RP", "RP", src);
+    assert_has(&js, "p.x === 0");
+    assert_has(&js, "const y = p.y;");
+    assert!(!js.contains("M7B"), "no placeholders:\n{js}");
+    let driver = "import { f } from './RP.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(f({ x: 0, y: 9 }), 9);\n\
+       assert.equal(f({ x: 7, y: 3 }), 7);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("RP", "RP", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_array_rest_with_element_literal() {
+    let src = "module AR\n\
+         export function f(xs: Array<Int>) -> Int {\n\
+           match xs {\n\
+             [] => 0,\n\
+             [1, ..] => 1,\n\
+             [x, ..] => x,\n\
+           }\n\
+         }\n";
+    let js = emit("AR", "AR", src);
+    assert_has(&js, "xs.length === 0");
+    assert_has(&js, "xs.length >= 1 && xs[0] === 1");
+    let driver = "import { f } from './AR.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(f([]), 0);\n\
+       assert.equal(f([1, 2, 3]), 1);\n\
+       assert.equal(f([5, 6]), 5);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("AR", "AR", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_same_tag_multi_arm_with_guards() {
+    let src = "module ST\n\
+         export enum E { N(Int), Other }\n\
+         export function f(e: E) -> String {\n\
+           match e {\n\
+             N(x) if x > 10 => \"big\",\n\
+             N(x) if x > 0 => \"small\",\n\
+             N(x) => \"nonpos\",\n\
+             Other => \"other\",\n\
+           }\n\
+         }\n";
+    let js = emit("ST", "ST", src);
+    assert_lacks(&js, "switch (");
+    let driver = "import { f, N, Other } from './ST.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(f(N(50)), 'big');\n\
+       assert.equal(f(N(5)), 'small');\n\
+       assert.equal(f(N(-1)), 'nonpos');\n\
+       assert.equal(f(Other), 'other');\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("ST", "ST", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_nested_variant_in_variant() {
+    let src = "module NV\n\
+         export enum E { A(Option<Int>), B }\n\
+         export function f(e: E) -> Int {\n\
+           match e {\n\
+             A(Some(x)) => x,\n\
+             A(None) => -1,\n\
+             B => -2,\n\
+           }\n\
+         }\n";
+    let js = emit("NV", "NV", src);
+    assert_has(&js, "e.tag === \"A\" && e._0.tag === \"Some\"");
+    assert_has(&js, "const x = e._0._0;");
+    let driver = "import { f, A, B } from './NV.js';\n\
+       import assert from 'node:assert/strict';\n\
+       const Some = (x) => ({ tag: 'Some', _0: x }), None = { tag: 'None' };\n\
+       assert.equal(f(A(Some(42))), 42);\n\
+       assert.equal(f(A(None)), -1);\n\
+       assert.equal(f(B), -2);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("NV", "NV", src, driver).contains("OK"));
+}
+
+#[test]
+fn match_expression_position_iife_with_guard() {
+    // A guarded match in EXPRESSION position (wrapped in an IIFE, then used in
+    // arithmetic) must also route through the general path and not fall
+    // through. A(-1) => 3, then + 100 = 103.
+    let src = "module X\n\
+         export enum E { A(Int), B(Int) }\n\
+         export function classify(e: E) -> Int = (match e {\n\
+           A(x) if x > 0 => 1,\n\
+           B(y) => 2,\n\
+           A(x) => 3,\n\
+         }) + 100\n";
+    let driver = "import { classify, A, B } from './X.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(classify(A(-1)), 103);\n\
+       assert.equal(classify(A(5)), 101);\n\
+       assert.equal(classify(B(0)), 102);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("X", "X", src, driver).contains("OK"));
+}
+
+#[test]
+fn string_nul_before_digit_roundtrips() {
+    // BLOCKER 4: `\0` before an ASCII digit must not emit a strict-mode octal
+    // escape. `"x\09y"` must load and round-trip to the 4 chars x, NUL, 9, y.
+    let src = "module S\n\
+         export function g() -> String = \"x\\09y\"\n";
+    let js = emit("S", "S", src);
+    assert_lacks(&js, "\"x\\09y\"");
+    let driver = "import { g } from './S.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.deepEqual([...g()].map(c => c.charCodeAt(0)), [120, 0, 57, 121]);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("S", "S", src, driver).contains("OK"));
+}
+
+#[test]
+fn records_spread_field_access_tuples() {
+    let js = emit(
+        "R",
+        "R",
+        "module R\n\
+         type P = { x: Int, y: Int }\n\
+         export function mk(a: Int, b: Int) -> P = { x: a, y: b }\n\
+         export function moveX(p: P, dx: Int) -> P = { ..p, x: p.x + dx }\n\
+         export function pair(a: Int, b: Int) -> (Int, Int) = (a, b)\n",
+    );
+    assert_has(&js, "return { x: a, y: b };");
+    assert_has(&js, "return { ...p, x: (p.x + dx) };");
+    assert_has(&js, "return [a, b];");
+}
+
+#[test]
+fn enum_record_variant_is_tagged_but_record_type_is_not() {
+    let js = emit(
+        "V",
+        "V",
+        "module V\n\
+         type User = { id: Int }\n\
+         enum Tree { Leaf, Node { value: Int } }\n\
+         export function mkUser(i: Int) -> User = User { id: i }\n\
+         export function mkNode(v: Int) -> Tree = Node { value: v }\n",
+    );
+    // record TYPE construction: plain object, no tag.
+    assert_has(&js, "return { id: i };");
+    // enum record-VARIANT construction: tagged.
+    assert_has(&js, "return { tag: \"Node\", value: v };");
+}
+
+#[test]
+fn interpolation_to_template_literal() {
+    let js = emit(
+        "I",
+        "I",
+        "module I\n\
+         export function greet(n: String) -> String = \"hi ${n}!\"\n",
+    );
+    assert_has(&js, "return `hi ${n}!`;");
+}
+
+#[test]
+fn lambda_and_reserved_word_rename() {
+    let js = emit(
+        "L",
+        "L",
+        "module L\n\
+         export function pick(class: Int) -> Int = class\n\
+         export function adder() -> (Int) -> Int = |x| x + 1\n",
+    );
+    // `class` is a JS reserved word -> `class$`.
+    assert_has(&js, "function pick(class$)");
+    assert_has(&js, "return class$;");
+    assert_has(&js, "(x) => (x + 1)");
+}
+
+#[test]
+fn primitive_equality_and_tail_if() {
+    let js = emit(
+        "E",
+        "E",
+        "module E\n\
+         export function sign(n: Int) -> Int = if n == 0 { 0 } else { 1 }\n",
+    );
+    // primitive `==` -> `===`; a tail-position `if` is statement form (golden
+    // `parseLevel` style), not a ternary.
+    assert_has(&js, "if ((n === 0)) {");
+    assert_has(&js, "return 0;");
+    assert_has(&js, "return 1;");
+}
+
+#[test]
+fn if_in_expression_position_is_ternary() {
+    let js = emit(
+        "T",
+        "T",
+        "module T\n\
+         export function f(n: Int) -> Int = (if n == 0 { 0 } else { 1 }) + 10\n",
+    );
+    assert_has(&js, "((n === 0) ? 0 : 1)");
+}
+
+#[test]
+fn impl_lowers_to_dictionary() {
+    let js = emit(
+        "D",
+        "D",
+        "module D\n\
+         enum Shape { Circle(Number), Rect(Number, Number) }\n\
+         trait Area<T> { function area(self: T) -> Number }\n\
+         impl Area<Shape> {\n\
+           function area(self: Shape) -> Number {\n\
+             match self {\n\
+               Circle(r) => 3.14159 * r * r,\n\
+               Rect(w, h) => w * h,\n\
+             }\n\
+           }\n\
+         }\n",
+    );
+    assert_has(&js, "const Area_Shape = {");
+    assert_has(&js, "area(self) {");
+    assert_has(&js, "switch (self.tag) {");
+}
+
+#[test]
+fn unwrap_emits_panic_shape() {
+    let js = emit(
+        "U",
+        "U",
+        "module U\n\
+         import Std.Number (parseInt)\n\
+         export function forceInt(s: String) -> Int = parseInt(s)!\n",
+    );
+    assert_has(&js, "throw new FlintPanic(");
+    assert_has(&js, ".tag !== \"Some\"");
+    assert_has(&js, "FlintPanic");
+}
+
+#[test]
+fn qmark_lowers_to_early_return() {
+    // A `?` in `function -> Result` (C1) is a check-and-early-return; the
+    // operand is a simple ident so it is reused rather than re-bound.
+    let js = emit(
+        "Q",
+        "Q",
+        "module Q\n\
+         export function f(r: Result<Int, String>) -> Result<Int, String> {\n\
+           let x = r?\n\
+           Ok(x)\n\
+         }\n",
+    );
+    assert_has(&js, "if (r.tag === \"Err\") return r;");
+    assert_has(&js, "const x = r._0;");
+    assert_has(&js, "return { tag: \"Ok\", _0: x };");
+    assert!(
+        !js.contains("M7B"),
+        "no M7B placeholders should remain:\n{js}"
+    );
+}
+
+#[test]
+fn effect_do_block_is_one_thunk() {
+    // Effect `do`: one outer thunk, `<-` binds run their effect, the trailing
+    // effect is run and returned (`docs/monads-and-effects.md` §3.2).
+    let js = emit(
+        "Ef",
+        "Ef",
+        "module Ef\n\
+         import Std.Ref (Ref)\n\
+         export function go() -> Effect<Int> {\n\
+           do {\n\
+             let r <- Ref.new(0)\n\
+             r.read()\n\
+           }\n\
+         }\n",
+    );
+    assert_has(&js, "return () => {");
+    assert_has(&js, "const r = Ref.new(0)();");
+    assert_has(&js, "return Ref.read(r)();");
+}
+
+#[test]
+fn option_do_block_is_flat_early_return() {
+    // Option `do` in tail position: flat early returns, `pure` lifts to `Some`.
+    let js = emit(
+        "Op",
+        "Op",
+        "module Op\n\
+         import Std.Array (first)\n\
+         export function f(xs: Array<Int>, ys: Array<Int>) -> Option<Int> {\n\
+           do {\n\
+             let a <- first(xs)\n\
+             let b <- first(ys)\n\
+             pure(a + b)\n\
+           }\n\
+         }\n",
+    );
+    assert_has(&js, "if (_r0.tag === \"None\") return _r0;");
+    assert_has(&js, "return { tag: \"Some\", _0: (a + b) };");
+}
+
+// ============================================================================
+// Semantic harness — emit an effect-free module and run it under node.
+// ============================================================================
+
+#[test]
+fn semantic_run_under_node() {
+    // Effect-free arithmetic + enums + match + records; no std imports, no
+    // runtime prims, so the module is self-contained but for `./runtime.js`.
+    let src = "module Calc\n\
+       export enum Shape { Circle(Number), Rect(Number, Number) }\n\
+       export function area(s: Shape) -> Number {\n\
+         match s {\n\
+           Circle(r) => 3 * r * r,\n\
+           Rect(w, h) => w * h,\n\
+         }\n\
+       }\n\
+       export function classify(n: Int) -> String =\n\
+         if n == 0 { \"zero\" } else { \"nonzero\" }\n";
+
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-cg-node-{}-{}",
+        std::process::id(),
+        hash(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join("Calc.flint"), src).unwrap();
+
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mid = *a.graph.by_path.get("Calc").unwrap();
+    let js = emit_module(&a, &ti, &interner, mid);
+
+    // Wire the runtime next to the emitted module (import specifier is
+    // `./runtime.js`), then drive it from a node script.
+    std::fs::write(scratch.join("Calc.js"), &js).unwrap();
+    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
+    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
+    let driver = "import { area, classify, Circle, Rect } from './Calc.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(area(Circle(2)), 12);\n\
+       assert.equal(area(Rect(3, 4)), 12);\n\
+       assert.equal(classify(0), 'zero');\n\
+       assert.equal(classify(5), 'nonzero');\n\
+       assert.deepEqual(Circle(2), { tag: 'Circle', _0: 2 });\n\
+       console.log('OK');\n";
+    std::fs::write(scratch.join("driver.mjs"), driver).unwrap();
+
+    let out = Command::new("node")
+        .arg(scratch.join("driver.mjs"))
+        .output()
+        .expect("node must be installed to run the codegen semantic harness");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        out.status.success() && stdout.contains("OK"),
+        "node run failed.\nEMITTED:\n{js}\nSTDOUT:{stdout}\nSTDERR:{stderr}"
+    );
+}
+
+// ============================================================================
+// Runtime package — its own node --test suite, wired into cargo test.
+// ============================================================================
+
+#[test]
+fn runtime_node_test_suite() {
+    let runtime_dir = repo_root().join("runtime");
+    let out = Command::new("node")
+        .arg("--test")
+        .current_dir(&runtime_dir)
+        .output()
+        .expect("node must be installed to run the @flint/runtime test suite");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "runtime `node --test` failed.\nSTDOUT:{stdout}\nSTDERR:{stderr}"
+    );
+}

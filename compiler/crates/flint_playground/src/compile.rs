@@ -214,12 +214,25 @@ fn compile_inner(ctx: &Context, files: &[InputFile]) -> Value {
         }
     }
 
+    // Emitted JavaScript, one entry per user module (std is not re-emitted).
+    // Only on a clean check — codegen consumes a well-typed HIR.
+    let success = error_count == 0;
+    let mut js: Vec<Value> = Vec::new();
+    if success {
+        for (module, code) in flint_codegen::emit_project(&analysis, &ti, &interner) {
+            if user_modules.contains(&module) {
+                js.push(json!({ "module": module, "code": code }));
+            }
+        }
+    }
+
     // Scratch dir removal is handled by `_cleanup`'s Drop, so it runs on this
     // normal return and on any panic unwinding through it.
     json!({
         "diagnostics": out_diags,
         "interfaces": interfaces,
-        "success": error_count == 0,
+        "js": js,
+        "success": success,
     })
 }
 

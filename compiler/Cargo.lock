@@ -177,6 +177,9 @@ name = "flint_codegen"
 version = "0.0.0"
 dependencies = [
  "flint_base",
+ "flint_check",
+ "flint_syntax",
+ "flint_types",
 ]
 
 [[package]]
@@ -192,6 +195,7 @@ version = "0.0.0"
 dependencies = [
  "flint_base",
  "flint_check",
+ "flint_codegen",
  "flint_syntax",
  "serde_json",
 ]

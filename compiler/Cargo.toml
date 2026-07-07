@@ -9,6 +9,7 @@ members = [
     "crates/flint_codegen",
     "crates/flint_bundle",
     "crates/flint_cli",
+    "crates/flint_playground",
 ]
 
 [workspace.package]

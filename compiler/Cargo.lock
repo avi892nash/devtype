@@ -187,6 +187,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "flint_playground"
+version = "0.0.0"
+dependencies = [
+ "flint_base",
+ "flint_check",
+ "flint_syntax",
+ "serde_json",
+]
+
+[[package]]
 name = "flint_syntax"
 version = "0.0.0"
 dependencies = [

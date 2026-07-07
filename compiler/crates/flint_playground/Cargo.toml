@@ -1,0 +1,15 @@
+[package]
+name = "flint_playground"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flint_playground"
+path = "src/main.rs"
+
+[dependencies]
+flint_base = { workspace = true }
+flint_syntax = { workspace = true }
+flint_check = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,5 @@
+---
+source: crates/flint_syntax/tests/decl_tests.rs
+expression: sexp
+---
+(file (module App.Config) (import Std.Except (items (Except))) (import Std.Unknown (items (Unknown) (DecodeError))) (foreign fn parseJsonRaw (params (s (app String))) -> (app Unknown) throws (app JsError)) (export record AppConfig = (rec (export port: (app Int)) (export host: (app String)))) (derive Decode<AppConfig>) (export enum ConfigError (variant BadJson (app JsError)) (variant BadShape (app DecodeError))) (export fn load (params (text (app String))) -> (app Result (app AppConfig) (app ConfigError)) (body (block (let (bind u) = (try? (call (field (paren (try (call (id parseJsonRaw) (id text)))) mapErr) (ctor BadJson)))) (result (call (field (paren (try (call (id decode) (id u)))) mapErr) (ctor BadShape)))))))

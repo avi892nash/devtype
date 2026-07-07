@@ -41,7 +41,8 @@ ImportTail    = "as" Upper
               | "(" ImportItem ( "," ImportItem )* ")" ;
 ImportItem    = ( Ident | Upper ) ( "as" ( Ident | Upper ) )? ;
 ImportAttrs   = "with" "{" AttrItem ( "," AttrItem )* "}" ;   (* `with` contextual *)
-AttrItem      = Ident ":" StringLit ;     (* type: "json" | "text" | "url" | "bytes" *)
+AttrItem      = ( Ident | "type" ) ":" StringLit ;  (* type: "json" | "text" | "url" | "bytes";
+                                             the reserved word `type` is legal as a key *)
 
 
 (* -------------------------- Declarations ------------------------- *)
@@ -101,6 +102,10 @@ DeriveDecl    = "derive" "impl" Upper "<" Upper ">" Newline+ ;
 (* OpExpr level (below the built-in operators). Aliased functions must *)
 (* be binary; operators resolve through ordinary imports/exports.      *)
 FixityDecl    = ( "infixl" | "infixr" | "infix" ) IntLit Ident "as" OpSym Newline+ ;
+(* IntLit must be 0..9 — enforced at PARSE time. Same-precedence      *)
+(* mixing of conflicting associativities is E-OP-ASSOC even when the  *)
+(* offending operators become adjacent only AFTER tighter operators   *)
+(* reduce (PureScript semantics).                                     *)
 
 (* --------------- Module blocks: multiple modules per file -------- *)
 (* A block named `Types` inside file module `App.Geo` is the REAL     *)
@@ -133,7 +138,7 @@ ModuleBlock   = "module" Upper "{" Declaration* "}" Newline+ ;
 TypeAlias     = "type" Upper Generics? "=" Type Newline+ ;
 RecordDecl    = "type" Upper Generics? "=" RecordType Newline+ ;
 
-EnumDecl      = "enum" Upper Generics? "{" Variant ( "," Variant )* ","? "}" ;
+EnumDecl      = "enum" Upper Generics? "{" Variant ( "," Variant )* ","? "}" Newline+ ;
 (* An exported enum/record whose variants/fields are NOT individually     *)
 (* exported is ABSTRACT (opaque) outside the module — smart-constructor   *)
 (* encapsulation, uniform across enums and records.                       *)
@@ -182,7 +187,7 @@ TraitBound    = Upper ( "+" Upper )* ;
 (* in TraitGenericParam — function/type/enum/impl Generics are UNCHANGED,   *)
 (* so `function f<M<_>>(...)` is a SYNTAX error: the grammar itself         *)
 (* confines constructor kinds to trait heads.                         *)
-TraitDecl     = "trait" Upper TraitGenerics? "{" TraitItem* "}" ;
+TraitDecl     = "trait" Upper TraitGenerics? "{" TraitItem* "}" Newline+ ;
 TraitGenerics = "<" TraitGenericParam ( "," TraitGenericParam )* ">" ;
 TraitGenericParam
               = Upper CtorHoles? ( ":" TraitBound )? ;
@@ -203,7 +208,7 @@ MethodName    = Ident | "pure" ;
 (* to a nominal head: tuple/record/function-type targets fail at PARSE           *)
 (* (E-COHERENCE-HEAD) — they were never valid coherence keys. A `_`   *)
 (* nested inside a Type cannot parse (`_` is not a Type): E-KIND-NEST.*)
-ImplDecl      = "impl" Generics? Upper "<" ImplTarget ">" "{" ImplFn* "}" ;
+ImplDecl      = "impl" Generics? Upper "<" ImplTarget ">" "{" ImplFn* "}" Newline+ ;
 ImplTarget    = Upper ImplArgs? ;     (* nominal head ctor = coherence key *)
 ImplArgs      = "<" ImplArg ( "," ImplArg )* ">" ;
 ImplArg       = "_" | Type ;          (* `_` = hole; legal ONLY at this level *)
@@ -293,6 +298,11 @@ RecordType    = "{" ( RecordFieldT ( "," RecordFieldT )* ","? )? RowTail? "}" ;
 RecordFieldT  = "export"? Ident ":" Type ;   (* per-field `export` => abstract record *)
 RowTail       = "|" Ident ;      (* row-polymorphic open record (PureScript-style) *)
 TupleType     = "(" Type "," Type ( "," Type )* ")" ;
+(* TRAILING COMMAS: permitted in every braced/bracketed comma list    *)
+(* (enum variants, record types/exprs/patterns, arrays, call args,    *)
+(* params, import/export items, match arms) but NOT in tuples —       *)
+(* tuple expr/type/pattern require arity >= 2 and no trailing comma   *)
+(* (`(a,)` is a parse error, not a 1-tuple).                          *)
 
 
 (* ------------------------ Statements / Block --------------------- *)
@@ -319,6 +329,17 @@ ExprStmt      = Expr Newline+ ;
 
 (* --------------------------- Expressions ------------------------- *)
 (* Precedence, lowest to highest, encoded by the nesting below.      *)
+(* LINE CONTINUATION RULE: an expression continues onto a new line   *)
+(* ONLY when the new line begins with a USER OpSym (pipeline style:  *)
+(*   xs                                                               *)
+(*     |> filter(p)                                                   *)
+(*     |> fold(z, f)                                                  *)
+(* ). A built-in operator or operand at the start of a line NEVER     *)
+(* continues the previous expression — `-g(y)` on a new line is a new *)
+(* statement, never a subtraction. (A line ENDING mid-production,     *)
+(* e.g. with a trailing `+` or an open delimiter, continues           *)
+(* naturally.) Postfix `?` `!` `(` `.` `[` likewise never attach      *)
+(* across a newline.                                                  *)
 Expr          = OpExpr ;
 (* USER OPERATORS parse FLAT and are re-associated afterwards by the  *)
 (* fixities in scope (PureScript model) — resolution is per-module    *)
@@ -333,6 +354,8 @@ ConcatExpr    = AddExpr  ( "++" AddExpr )* ;         (* String/Array concat only
 AddExpr       = MulExpr  ( ( "+" | "-" ) MulExpr )* ; (* numeric only *)
 MulExpr       = UnaryExpr ( ( "*" | "/" | "%" ) UnaryExpr )* ;
 UnaryExpr     = ( "-" | "not" )? PostfixExpr ;
+(* At most ONE prefix operator per operand: `- -x` / `not not x` are  *)
+(* parse errors — parenthesize: `-(-x)`, `not (not x)`.               *)
 PostfixExpr   = PrimaryExpr Postfix* ;
 Postfix       = "?"                  (* propagate Result/Option — typing contexts
                                         C1-C8, docs/monads-and-effects.md §6 *)
@@ -360,8 +383,14 @@ PrimaryExpr   = Literal
               | TryExpr
               | AwaitExpr
               | LambdaExpr
-              | DynImportExpr        (* code-split point *)
-              | Block ;
+              | DynImportExpr ;      (* code-split point *)
+(* There is NO bare block expression: `{` in expression position       *)
+(* always opens a RecordExpr (so `{ x }` is unambiguously record       *)
+(* shorthand). Blocks exist only as fn/lambda/if/match arms/do bodies; *)
+(* sequencing is `do { }`.                                             *)
+(* `Upper <` in expression position ALWAYS commits to TypeArgs; to     *)
+(* compare against a bare constructor, parenthesize: `(Max) < count`   *)
+(* (the parser's diagnostic says so).                                  *)
 (* Record construction `User { id, name, email: None }`: the          *)
 (* RecordExpr must open on the SAME line as the Upper, and the        *)
 (* construction form is NOT permitted in the header expression of     *)
@@ -427,7 +456,11 @@ LambdaParam   = ( Ident | "_" ) ( ":" Type )? ;
 (* `splitting` config, not syntax.                                    *)
 DynImportExpr = "import" "(" ModulePath ")" ;
 
-RecordExpr    = "{" ( RecordAssign ( "," RecordAssign )* ","? )? RecordSpread? "}" ;
+(* Functional update: AT MOST ONE spread, in LEADING position only    *)
+(* (matches every example: `{ ..base, x: 1 }`). A second spread or a  *)
+(* non-leading spread is a parse error.                               *)
+RecordExpr    = "{" ( RecordSpread ( "," RecordAssign )* ","?
+                    | RecordAssign ( "," RecordAssign )* ","? )? "}" ;
 RecordAssign  = Ident ":" Expr | Ident ;         (* { x } shorthand for { x: x } *)
 RecordSpread  = ".." Expr ;                       (* { ..base, x: 1 } functional update *)
 TupleExpr     = "(" Expr "," Expr ( "," Expr )* ")" ;
@@ -443,9 +476,9 @@ Pattern       = "_"
               | ArrayPat
               | TuplePat ;
 PatPayload    = "(" Pattern ( "," Pattern )* ")" ;
-RecordPat     = "{" ( FieldPat ( "," FieldPat )* )? ( "," ".." )? "}" ;
+RecordPat     = "{" ( FieldPat ( "," FieldPat )* ( "," ".." )? | ".." )? "}" ;
 FieldPat      = Ident ( ":" Pattern )? ;
-ArrayPat      = "[" ( Pattern ( "," Pattern )* )? ( "," ".." )? "]" ;
+ArrayPat      = "[" ( Pattern ( "," Pattern )* ( "," ".." )? | ".." )? "]" ;
 TuplePat      = "(" Pattern "," Pattern ( "," Pattern )* ")" ;
 
 

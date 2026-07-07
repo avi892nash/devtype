@@ -1,0 +1,5 @@
+---
+source: crates/flint_syntax/tests/decl_tests.rs
+expression: sexp
+---
+(file (module App.Ui) (import Std.String (items (concat))) (fn banner (params (title (app String))) -> (app String) (body (call (id concat) (strlit "== ") (id title)))) (export fn renderHome (params) -> (app Effect (app Unit)) (body (block (result (call (id println) (call (id banner) (strlit "Home"))))))))

@@ -1,0 +1,5 @@
+---
+source: crates/flint_syntax/tests/decl_tests.rs
+expression: sexp
+---
+(file (module App.Main) (import App.Ui (items (renderHome))) (import App.Editor.Api (items (Doc))) (import App.Editor.Api (as Editor)) (import Std.Import (items (ImportError))) (export fn async openEditor (params (root (app Dom)) (doc (app Doc))) -> (app Result (app Unit) (app ImportError)) (body (block (let (bind m) = (try? (await (import App.Editor.Mount)))) (expr (call (field (id m) mount) (id root) (id doc))) (result (call (ctor Ok) (unit)))))) (export fn async showToolbar (params (root (app Dom))) -> (app Result (app Unit) (app ImportError)) (body (block (let (bind m) = (try? (await (import App.Editor.Mount)))) (expr (call (field (id m) toolbar) (id root))) (result (call (ctor Ok) (unit)))))) (export fn main (params) -> (app Effect (app Unit)) (body (block (result (call (id renderHome)))))))

@@ -14,8 +14,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ast;
+pub mod debug;
+pub mod fixity;
 pub mod lexer;
+pub mod parser;
+pub mod printer;
 pub mod token;
 
+pub use ast::{Ast, DeclId, ExprId, File, PatId, TypeId};
 pub use lexer::lex;
+pub use parser::{parse_file, ParseResult, Parser};
 pub use token::{Token, TokenFlags, TokenKind};

@@ -986,17 +986,23 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
 
     /// Whether `ty` has an instance of `trait_def`.
     ///
-    /// The four structural classes (`Eq`/`Ord`/`Show`/`Hash`) resolve
-    /// **recursively**: a composite has the class iff every component does.
-    /// This covers scalars (no components → yes), tuples/records (field-wise),
-    /// and the conditional std/derived instances (`Eq<Option<A>>` needs
-    /// `A: Eq`, `Eq<Result<A, E>>` needs both, `Eq<Array<A>>` needs `A: Eq`),
-    /// which are keyed by head but only hold when their type arguments do. Other
-    /// classes (`Monad`, user traits, …) are nominal: the presence of the
-    /// `(trait, head)` instance row is sufficient and unconditional.
+    /// The six derivable classes (`Eq`/`Ord`/`Show`/`Hash`/`Encode`/`Decode`)
+    /// resolve **recursively**: a composite has the class iff every component
+    /// does. This covers scalars (the std primitive instances → yes),
+    /// tuples/records (field-wise) and — crucially — every `(trait, head)`
+    /// instance row *conditionally on its type arguments*: a row records, per
+    /// argument position, the trait(s) that argument must itself satisfy
+    /// (`InstanceRow::auto_bounds`). A derived `Encode<Pair<A, B>>` records
+    /// `Encode` on both positions, so `Pair<(Int) -> Int, Int>` fails because
+    /// the function-typed argument has no `Encode`; a hand-written
+    /// `impl<A: Eq> Eq<Option<A>>` records `Eq` on position 0, so
+    /// `Option<NoEq>` fails — both through this ROW path, not a structural
+    /// fallback. Positions with no recorded bound add no constraint, which is
+    /// exactly how nominal/unconditional instances (`Monad`, user traits,
+    /// concrete-argument impls, `_` holes) resolve.
     fn has_instance(&self, trait_def: DefId, ty: &Ty) -> InstanceCheck {
         let z = self.u.subst().apply(ty);
-        let structural = self.is_structural_class(trait_def);
+        let derivable = self.is_derivable_class(trait_def);
         match &z {
             Ty::Error => InstanceCheck::Yes,
             Ty::Var(v) => {
@@ -1008,14 +1014,14 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 InstanceCheck::Unknown
             }
             Ty::Tuple(es) => {
-                if structural {
+                if derivable {
                     self.all_have(trait_def, es)
                 } else {
                     InstanceCheck::No
                 }
             }
             Ty::Record { fields, .. } => {
-                if structural {
+                if derivable {
                     let ftys: Vec<Ty> = fields.iter().map(|(_, t)| t.clone()).collect();
                     self.all_have(trait_def, &ftys)
                 } else {
@@ -1024,21 +1030,42 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
             Ty::Fn { .. } | Ty::CtorParam { .. } => InstanceCheck::No,
             Ty::Ctor { head, args } => {
-                if self.cx.instances.contains_key(&(trait_def, *head)) {
-                    // A concrete/std/derived instance for this head. Structural
-                    // classes are conditional on the type arguments; others hold
-                    // unconditionally.
-                    if structural {
-                        return self.all_have(trait_def, args);
-                    }
-                    return InstanceCheck::Yes;
+                if let Some(row) = self.cx.instances.get(&(trait_def, *head)) {
+                    // A concrete/std/derived instance for this head applies only
+                    // when each type argument satisfies the bound(s) the row
+                    // records for that position — the conditional-resolution
+                    // path (`auto_bounds`). This is sound for structural and
+                    // codec derives alike, and reduces to unconditional for a
+                    // row with no recorded bounds (nominal instances).
+                    return self.check_row_bounds(&row.auto_bounds, args);
                 }
-                if structural && self.cx.is_scalar(*head) {
+                // Scalars are the structural base case for every derivable
+                // class, including the std `Encode`/`Decode` primitives.
+                if derivable && self.cx.is_scalar(*head) {
                     return InstanceCheck::Yes;
                 }
                 InstanceCheck::No
             }
         }
+    }
+
+    /// Discharge a matched instance row's per-argument bounds: type argument `i`
+    /// must satisfy every trait in `bounds[i]` (recursively). Any missing → No,
+    /// any still-unknown → Unknown, else present. Positions beyond `bounds`
+    /// carry no constraint.
+    fn check_row_bounds(&self, bounds: &[Vec<DefId>], args: &[Ty]) -> InstanceCheck {
+        let mut result = InstanceCheck::Yes;
+        for (i, arg) in args.iter().enumerate() {
+            let Some(bs) = bounds.get(i) else { continue };
+            for &b in bs {
+                match self.has_instance(b, arg) {
+                    InstanceCheck::No => return InstanceCheck::No,
+                    InstanceCheck::Unknown => result = InstanceCheck::Unknown,
+                    InstanceCheck::Yes | InstanceCheck::Bound => {}
+                }
+            }
+        }
+        result
     }
 
     /// Combine the instance-checks of several component types: any missing
@@ -1056,8 +1083,14 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         result
     }
 
-    fn is_structural_class(&self, trait_def: DefId) -> bool {
-        ["Eq", "Ord", "Show", "Hash"]
+    /// The six curated derivable traits. All resolve structurally (scalars,
+    /// tuples/records, and conditional instance rows); other traits are nominal.
+    /// `Encode`/`Decode` join the four structural classes here because the std
+    /// scalar codec instances make primitives encodable/decodable — so
+    /// `has_instance` and the derive-time field check give scalars the same
+    /// (satisfying) answer.
+    fn is_derivable_class(&self, trait_def: DefId) -> bool {
+        ["Eq", "Ord", "Show", "Hash", "Encode", "Decode"]
             .iter()
             .any(|n| self.cx.curated.get(&self.cx.interner.intern(n)) == Some(&trait_def))
     }
@@ -1399,6 +1432,28 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 let ret = self.apply_fn_receiver(&fn_ty, base, &base_ty, args, ast, span);
                 self.finish_call(site, c.sig.is_async, throws, span);
                 self.discharge_obligations(site, &obl, span);
+                // A trait method resolves by the presence of a `(trait, head)`
+                // row, but that row is CONDITIONAL on the receiver's type
+                // arguments (`auto_bounds`). The trait item's own signature does
+                // not carry those bounds (they live on the instance, not the
+                // method), so verify them here: a derived `Encode<Pair>` provides
+                // `.encode()` on every `Pair<_, _>`, but `Pair<(Int) -> Int, Int>`
+                // has no instance because its function-typed argument is not
+                // `Encode`.
+                if let MethodKind::Trait { trait_def, .. } = c.kind {
+                    let recv = self.zonk(&base_ty);
+                    if let InstanceCheck::No = self.has_instance(trait_def, &recv) {
+                        self.emit(
+                            ErrCode::NoInstance,
+                            span,
+                            format!(
+                                "the type `{}` does not implement `{}`",
+                                self.print(&recv),
+                                self.cx.head_name(trait_def)
+                            ),
+                        );
+                    }
+                }
                 if c.sig.is_async {
                     self.make_promise(ret)
                 } else {
@@ -1568,7 +1623,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             if self.cx.instances.contains_key(&(trait_def, h)) {
                 return (true, Some((trait_def, h)), None);
             }
-            if self.is_structural_class(trait_def) && self.cx.is_scalar(h) {
+            if self.is_derivable_class(trait_def) && self.cx.is_scalar(h) {
                 return (true, None, None);
             }
         }

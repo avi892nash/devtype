@@ -995,3 +995,447 @@ fn unresolved_value_name_is_error() {
     let src = "module M\nexport function f() -> Int = totallyBogusUndeclaredName\n";
     assert!(has(&tc("UnresolvedVal", src), "E-PARSE"));
 }
+
+// ===========================================================================
+// M6: derive — field obligations, auto-bounds, six generators, negatives
+// ===========================================================================
+
+/// A single user module checked alongside std, with the analysis + typed
+/// output retained for structural assertions.
+struct Checked {
+    interner: Interner,
+    a: flint_check::Analysis,
+    ti: TypeInfo,
+    scratch: PathBuf,
+}
+
+impl Drop for Checked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+
+impl Checked {
+    fn new(name: &str, src: &str) -> Checked {
+        let scratch = std::env::temp_dir().join(format!(
+            "flint-m6-{}-{}-{}",
+            name,
+            std::process::id(),
+            fastrand_like(src)
+        ));
+        let _ = std::fs::create_dir_all(&scratch);
+        std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+        let interner = Interner::new();
+        let roots = vec![scratch.clone(), std_root()];
+        let a = analyze(&cfg(), &roots, &interner);
+        let ti = check_types(&a, &interner);
+        Checked {
+            interner,
+            a,
+            ti,
+            scratch,
+        }
+    }
+    fn codes(&self) -> Vec<String> {
+        self.ti
+            .diags
+            .iter()
+            .map(|d| d.code.code_str().to_string())
+            .collect()
+    }
+    fn errors(&self) -> Vec<&flint_base::Diagnostic> {
+        self.ti.errors().collect()
+    }
+    /// Message text of every diagnostic (for message-quality assertions).
+    fn messages(&self) -> Vec<String> {
+        self.ti.diags.iter().map(|d| d.message.clone()).collect()
+    }
+    fn type_def(&self, module_path: &str, name: &str) -> DefId {
+        let mid = self.a.graph.by_path[module_path];
+        self.a
+            .resolved
+            .defs
+            .iter()
+            .enumerate()
+            .find(|(_, d)| {
+                d.module == mid
+                    && self.interner.resolve(d.name).as_ref() == name
+                    && matches!(d.kind, DefKind::Type | DefKind::Trait)
+            })
+            .map(|(i, _)| DefId(i as u32))
+            .unwrap_or_else(|| panic!("no type `{name}` in `{module_path}`"))
+    }
+    fn curated_trait(&self, name: &str) -> DefId {
+        let path = match name {
+            "Encode" | "Decode" => "Std.Json",
+            _ => "Std.Control",
+        };
+        self.type_def(path, name)
+    }
+    fn instance(&self, trait_name: &str, module: &str, ty: &str) -> &flint_check::InstanceRow {
+        let t = self.curated_trait(trait_name);
+        let h = self.type_def(module, ty);
+        self.ti
+            .instances
+            .get(&(t, h))
+            .unwrap_or_else(|| panic!("no instance {trait_name}<{ty}>"))
+    }
+    /// Whether a `(trait, head)` instance row exists (for asserting a failed
+    /// derive left NO dangling row).
+    fn has_instance_row(&self, trait_name: &str, module: &str, ty: &str) -> bool {
+        let t = self.curated_trait(trait_name);
+        let h = self.type_def(module, ty);
+        self.ti.instances.contains_key(&(t, h))
+    }
+    /// The typed-HIR method generated for a derived instance (asserts it exists
+    /// and produced no body diagnostics).
+    fn derived_method_ok(&self, trait_name: &str, module: &str, ty: &str, method: &str) {
+        let t = self.curated_trait(trait_name);
+        let h = self.type_def(module, ty);
+        let m = self.interner.intern(method);
+        let found = self
+            .ti
+            .typed
+            .methods
+            .iter()
+            .find(|tm| tm.trait_def == t && tm.head == h && tm.method == m)
+            .unwrap_or_else(|| panic!("no generated HIR method {trait_name}::{method} for {ty}"));
+        assert_eq!(
+            found.body_diags, 0,
+            "generated {trait_name}::{method} for {ty} produced body diags"
+        );
+        assert!(
+            !found.tables.expr_ty.is_empty(),
+            "generated {trait_name}::{method} for {ty} produced no typed HIR"
+        );
+    }
+}
+
+const SIX: [(&str, &str); 6] = [
+    ("Eq", "eq"),
+    ("Ord", "cmp"),
+    ("Show", "show"),
+    ("Hash", "hash"),
+    ("Encode", "encode"),
+    ("Decode", "decode"),
+];
+
+#[test]
+fn derive_all_six_on_flat_record() {
+    let src = "module FlatRec\n\nexport type Point = { export x: Int, export y: String }\n\nderive impl Eq<Point>\nderive impl Ord<Point>\nderive impl Show<Point>\nderive impl Hash<Point>\nderive impl Encode<Point>\nderive impl Decode<Point>\n";
+    let c = Checked::new("FlatRec", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    for (tr, m) in SIX {
+        let row = c.instance(tr, "FlatRec", "Point");
+        assert!(row.is_derive, "{tr}<Point> should be a derive");
+        c.derived_method_ok(tr, "FlatRec", "Point", m);
+    }
+}
+
+#[test]
+fn derive_generic_record_auto_bounds() {
+    // `derive impl Encode<Pair>` over `Pair<A, B>` records a per-parameter bound.
+    let src = "module GenRec\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Eq<Pair>\nderive impl Encode<Pair>\n";
+    let c = Checked::new("GenRec", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    let encode = c.curated_trait("Encode");
+    let row = c.instance("Encode", "GenRec", "Pair");
+    assert_eq!(row.auto_bounds.len(), 2, "Pair has two type params");
+    for b in &row.auto_bounds {
+        assert_eq!(b, &vec![encode], "each param bounded by Encode");
+    }
+    // Eq row likewise carries per-parameter Eq bounds.
+    let eq = c.curated_trait("Eq");
+    let eqrow = c.instance("Eq", "GenRec", "Pair");
+    assert_eq!(eqrow.auto_bounds, vec![vec![eq], vec![eq]]);
+    c.derived_method_ok("Encode", "GenRec", "Pair", "encode");
+    c.derived_method_ok("Eq", "GenRec", "Pair", "eq");
+}
+
+#[test]
+fn derive_all_six_on_enum_tuple_and_record_payloads() {
+    let src = "module Shapes\n\nexport enum Shape {\n  Dot,\n  Circle(Number),\n  Rect({ w: Int, h: Int }),\n}\n\nderive impl Eq<Shape>\nderive impl Ord<Shape>\nderive impl Show<Shape>\nderive impl Hash<Shape>\nderive impl Encode<Shape>\nderive impl Decode<Shape>\n";
+    let c = Checked::new("Shapes", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    for (tr, m) in SIX {
+        c.derived_method_ok(tr, "Shapes", "Shape", m);
+    }
+}
+
+#[test]
+fn derive_recursive_type_through_array() {
+    // `derive impl Eq<Tree>` where a variant payload is `Array<Tree>`: the
+    // fixpoint sees Tree's own (in-progress) row, so Array<Tree> resolves.
+    let src = "module Rec\n\nimport Std.Array (Array)\n\nexport enum Tree {\n  Leaf(Int),\n  Node(Array<Tree>),\n}\n\nderive impl Eq<Tree>\n";
+    let c = Checked::new("Rec", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    assert!(c.instance("Eq", "Rec", "Tree").is_derive);
+    c.derived_method_ok("Eq", "Rec", "Tree", "eq");
+}
+
+#[test]
+fn derive_mutually_dependent_types() {
+    // Two records referencing each other; each derive sees the other's row.
+    let src = "module Mutual\n\nexport type A = { export b: B, export n: Int }\nexport type B = { export tag: String }\n\nderive impl Eq<B>\nderive impl Eq<A>\nderive impl Show<B>\nderive impl Show<A>\n";
+    let c = Checked::new("Mutual", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    c.derived_method_ok("Eq", "Mutual", "A", "eq");
+    c.derived_method_ok("Show", "Mutual", "A", "show");
+}
+
+#[test]
+fn derive_field_missing_instance_names_field_and_instance() {
+    // A field of function type has no Eq instance.
+    let src = "module BadField\n\nexport type Handler = { export run: (Int) -> Int, export id: Int }\n\nderive impl Eq<Handler>\n";
+    let c = Checked::new("BadField", src);
+    assert!(has(&c.codes(), "E-DERIVE-FIELD"), "got {:?}", c.codes());
+    let msg = c.messages().join("\n");
+    assert!(msg.contains("field `run`"), "should name the field: {msg}");
+    assert!(
+        msg.contains("Eq<"),
+        "should name the missing instance: {msg}"
+    );
+}
+
+#[test]
+fn derive_field_missing_on_nested_payload() {
+    // A nested enum payload type lacks the instance.
+    let src = "module BadPayload\n\nexport type NoEq = { export f: (Int) -> Int }\n\nexport enum Wrap {\n  W(NoEq),\n}\n\nderive impl Eq<Wrap>\n";
+    let c = Checked::new("BadPayload", src);
+    assert!(has(&c.codes(), "E-DERIVE-FIELD"), "got {:?}", c.codes());
+    let msg = c.messages().join("\n");
+    assert!(
+        msg.contains("variant `W`"),
+        "should name the variant: {msg}"
+    );
+}
+
+#[test]
+fn derive_orphan_wrong_module() {
+    // Deriving for a std type from a user module is E-DERIVE-ORPHAN.
+    let src = "module DOrphan\n\nderive impl Eq<Option>\n";
+    let c = Checked::new("DOrphan", src);
+    assert!(has(&c.codes(), "E-DERIVE-ORPHAN"), "got {:?}", c.codes());
+}
+
+#[test]
+fn derive_on_type_alias_is_diagnosed() {
+    // A plain alias has no derivable structure of its own.
+    let src = "module DAlias\n\nexport type Id = Int\n\nderive impl Eq<Id>\n";
+    let c = Checked::new("DAlias", src);
+    assert!(
+        has(&c.codes(), "E-DERIVE-UNSUPPORTED"),
+        "got {:?}",
+        c.codes()
+    );
+}
+
+#[test]
+fn derive_on_trait_is_diagnosed() {
+    // Deriving over a trait name (not a data type) is diagnosed, not a panic.
+    let src = "module DTrait\n\ntrait Local<T> {\n  function l(self: T) -> Int\n}\n\nderive impl Eq<Local>\n";
+    let c = Checked::new("DTrait", src);
+    assert!(
+        c.codes().iter().any(|x| x.starts_with("E-DERIVE")),
+        "got {:?}",
+        c.codes()
+    );
+}
+
+#[test]
+fn derived_eq_resolves_derived_instance_behaviorally() {
+    // Using `==` on the derived type checks clean and is satisfied by the
+    // derived Eq instance (an equivalent undecorated type would be E-NO-INSTANCE
+    // via require_class, so a clean check proves the derive is what resolves).
+    let src = "module Behave\n\nexport type Point = { export x: Int, export y: Int }\n\nderive impl Eq<Point>\n\nexport function same(a: Point, b: Point) -> Bool = a == b\n\nexport function lit() -> Bool =\n  (Point { x: 1, y: 2 }) == (Point { x: 1, y: 2 })\n";
+    let c = Checked::new("Behave", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    assert!(c.instance("Eq", "Behave", "Point").is_derive);
+}
+
+#[test]
+fn derive_without_eq_element_is_field_error() {
+    // Control: the SAME shape but the element genuinely lacks Eq must fail — so
+    // the clean cases above are meaningful.
+    let src =
+        "module NoElem\n\nexport type Bad = { export f: (Bool) -> Bool }\nderive impl Ord<Bad>\n";
+    let c = Checked::new("NoElem", src);
+    assert!(has(&c.codes(), "E-DERIVE-FIELD"), "got {:?}", c.codes());
+}
+
+// ---------------------------------------------------------------------------
+// M6 adversarial-review fixes: conditional instance resolution (auto_bounds
+// read back), alias-derive rejection, failed-derive row removal, Ord
+// declaration order, scalar-codec reconciliation, empty-enum lock.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn derived_encode_over_generic_is_conditional_on_args() {
+    // `derive impl Encode<Pair>` provides `.encode()` on every `Pair<_, _>`, but
+    // the instance is CONDITIONAL: a function-typed argument is not `Encode`, so
+    // `Pair<(Int) -> Int, Int>.encode()` must diagnose E-NO-INSTANCE (the row
+    // path — `auto_bounds` — is read back, not ignored as before the fix).
+    let src = "module EncGap\n\nimport Std.Json (Json)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nexport function encPair(p: Pair<(Int) -> Int, Int>) -> Json = p.encode()\n";
+    let c = Checked::new("EncGap", src);
+    assert!(has(&c.codes(), "E-NO-INSTANCE"), "got {:?}", c.codes());
+    let msg = c.messages().join("\n");
+    assert!(msg.contains("Encode"), "should name Encode: {msg}");
+}
+
+#[test]
+fn derived_encode_over_concrete_bad_arg_is_conditional() {
+    // The review's second reproduction: `Wrap<Bad>.encode()` where `Bad` has a
+    // function field — the argument `Bad` has no `Encode`, so E-NO-INSTANCE.
+    let src = "module EncConc\n\nimport Std.Json (Json)\n\nexport type Bad = { export f: (Int) -> Int }\n\nexport type Wrap<A> = { export inner: A }\n\nderive impl Encode<Wrap>\n\nexport function encBad(w: Wrap<Bad>) -> Json = w.encode()\n";
+    let c = Checked::new("EncConc", src);
+    assert!(has(&c.codes(), "E-NO-INSTANCE"), "got {:?}", c.codes());
+}
+
+#[test]
+fn derived_encode_over_good_args_stays_clean() {
+    // Control: `Pair<Int, String>.encode()` — both arguments are `Encode` — is
+    // clean, so the conditional check is not over-eager.
+    let src = "module EncOk\n\nimport Std.Json (Json)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nexport function encPair(p: Pair<Int, String>) -> Json = p.encode()\n";
+    let c = Checked::new("EncOk", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+}
+
+#[test]
+fn handwritten_generic_impl_rejects_bad_arg_through_row_path() {
+    // The std `impl<A: Eq> Eq<Option<A>>` records `[[Eq]]` on its row, so
+    // `Option<NoEq>` (a function-typed argument) is rejected through the ROW
+    // path — a `==` on it is E-NO-INSTANCE.
+    let src = "module OptEq\n\nimport Std.Option (Option)\n\nexport type Bad = { export f: (Int) -> Int }\n\nexport function e(a: Option<Bad>, b: Option<Bad>) -> Bool = a == b\n";
+    let c = Checked::new("OptEq", src);
+    assert!(has(&c.codes(), "E-NO-INSTANCE"), "got {:?}", c.codes());
+}
+
+#[test]
+fn handwritten_generic_impl_records_arg_bounds() {
+    // `impl<A: Eq> Eq<Option<A>>` (std) records a per-argument `Eq` bound on the
+    // row, so instance resolution stays conditional even for hand impls.
+    let src = "module ProbeOpt\n\nexport type P = { export x: Int }\n";
+    let c = Checked::new("ProbeOpt", src);
+    let eq = c.curated_trait("Eq");
+    let opt = c.type_def("Std.Option", "Option");
+    let row =
+        c.ti.instances
+            .get(&(eq, opt))
+            .expect("std Eq<Option> instance");
+    assert_eq!(row.auto_bounds, vec![vec![eq]], "arg 0 must be Eq");
+}
+
+#[test]
+fn derive_over_alias_to_record_cross_module_is_rejected_and_no_row() {
+    // Orphan bypass via alias: `type Alias = Base` (Base imported from Other) then
+    // `derive impl Eq<Alias>` must NOT mint an `Eq<Base>` row owned by the
+    // aliasing module. RULING: alias targets are E-DERIVE-UNSUPPORTED.
+    let other = "module Other\n\nexport type Base = { export x: Int }\n";
+    let a =
+        "module A\n\nimport Other (Base)\n\nexport type Alias = Base\n\nderive impl Eq<Alias>\n";
+    let codes = tc_multi("AliasOrphan", &[("Other", other), ("A", a)]);
+    assert!(has(&codes, "E-DERIVE-UNSUPPORTED"), "got {codes:?}");
+}
+
+#[test]
+fn derive_over_same_module_alias_to_record_is_rejected_with_guidance() {
+    // Same-module alias-to-record: previously silently derivable (inconsistent
+    // with alias-to-scalar which errored). Now uniformly E-DERIVE-UNSUPPORTED
+    // with a message pointing at the underlying record.
+    let src = "module AliasRec\n\nexport type Base = { export x: Int }\n\nexport type Alias = Base\n\nderive impl Eq<Alias>\n";
+    let c = Checked::new("AliasRec", src);
+    assert!(
+        has(&c.codes(), "E-DERIVE-UNSUPPORTED"),
+        "got {:?}",
+        c.codes()
+    );
+    let msg = c.messages().join("\n");
+    assert!(
+        msg.contains("alias") && msg.contains("underlying record"),
+        "message should direct to the underlying record: {msg}"
+    );
+    // The alias-expanded `Eq<Base>` row must NOT exist.
+    assert!(
+        !c.has_instance_row("Eq", "AliasRec", "Base"),
+        "no Eq<Base> row should be minted from the alias derive"
+    );
+}
+
+#[test]
+fn direct_record_derive_still_works_alongside_alias_rejection() {
+    // Control: deriving directly on the record is unchanged.
+    let src = "module DirectRec\n\nexport type Base = { export x: Int }\n\nderive impl Eq<Base>\n";
+    let c = Checked::new("DirectRec", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    assert!(c.instance("Eq", "DirectRec", "Base").is_derive);
+}
+
+#[test]
+fn failed_derive_leaves_no_dangling_row_and_cascades() {
+    // Show<Node> fails (un-Showable function field) AND leaves no Show<Node> row;
+    // Show<Wrapper>, which depends on Show<Node>, also fails (the fixpoint drops
+    // the removed dependency, so the dependent no longer silently passes).
+    let src = "module Cascade\n\nexport type Node = { export cb: (Int) -> Int, export n: Int }\nexport type Wrapper = { export node: Node, export tag: String }\n\nderive impl Show<Node>\nderive impl Show<Wrapper>\n";
+    let c = Checked::new("Cascade", src);
+    let codes = c.codes();
+    let field_errs = codes.iter().filter(|x| *x == "E-DERIVE-FIELD").count();
+    assert!(field_errs >= 2, "both derives should fail: {codes:?}");
+    // Neither failed derive left a coherence row behind.
+    assert!(
+        !c.has_instance_row("Show", "Cascade", "Node"),
+        "failed Show<Node> derive must leave no row"
+    );
+    assert!(
+        !c.has_instance_row("Show", "Cascade", "Wrapper"),
+        "failed Show<Wrapper> derive must leave no row"
+    );
+    // The dependent's error names the un-Showable dependency.
+    let msg = c.messages().join("\n");
+    assert!(
+        msg.contains("Show<Node>"),
+        "cascade error should name Show<Node>: {msg}"
+    );
+}
+
+#[test]
+fn derived_ord_on_three_variant_enum_uses_declaration_order() {
+    // Ord's cross-variant fallback is generated as declaration-order index
+    // comparison (a `match` yielding each variant's 0-based position), replacing
+    // the tag-string `defaultCmp` stub. Behavioral proxy: the generated `cmp`
+    // method type-checks CLEAN — which requires the new codepath, since
+    // `defaultCmp` no longer exists in the prelude (a stale generator emitting it
+    // would produce an unresolved-name body diagnostic).
+    let src = "module Ord3\n\nexport enum Dir {\n  North,\n  East,\n  South,\n}\n\nderive impl Ord<Dir>\n";
+    let c = Checked::new("Ord3", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    c.derived_method_ok("Ord", "Ord3", "Dir", "cmp");
+    // `defaultCmp` is gone from the language entirely.
+    assert!(
+        !c.messages().join("\n").contains("defaultCmp"),
+        "defaultCmp should no longer be referenced"
+    );
+}
+
+#[test]
+fn scalar_encode_is_reconciled_between_has_instance_and_derive() {
+    // Scalars are encodable primitives: `(3).encode()` resolves cleanly (the
+    // std scalar codec instances), matching the derive-time field check which
+    // already accepts scalar fields for Encode/Decode.
+    let src =
+        "module ScalarEnc\n\nimport Std.Json (Json)\n\nexport function e() -> Json = (3).encode()\n";
+    let c = Checked::new("ScalarEnc", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+}
+
+#[test]
+fn empty_enum_derive_is_vacuously_clean() {
+    // Locked behavior: an enum with no variants has no field obligations, so
+    // deriving over it is vacuously clean and produces the instance rows. (No
+    // variant arms are generated; the generators handle the empty shape.)
+    let src =
+        "module EmptyEnum\n\nexport enum Void {}\n\nderive impl Eq<Void>\nderive impl Show<Void>\n";
+    let c = Checked::new("EmptyEnum", src);
+    assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
+    assert!(c.instance("Eq", "EmptyEnum", "Void").is_derive);
+    assert!(c.instance("Show", "EmptyEnum", "Void").is_derive);
+}

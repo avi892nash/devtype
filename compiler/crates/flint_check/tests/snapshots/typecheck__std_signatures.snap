@@ -40,3 +40,6 @@ Ordering: enum { Less, Equal, Greater }
 Show: trait<T> {
   show: (t0) -> String
 }
+cmpEqual: function () -> Ordering
+hashCombine: function (Int, Int) -> Int
+thenCmp: function (Ordering, Ordering) -> Ordering

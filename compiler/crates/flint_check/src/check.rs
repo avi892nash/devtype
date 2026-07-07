@@ -31,14 +31,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use flint_base::{DefId, Diagnostic, ErrCode, Interner, Span, Symbol};
+use flint_base::{DefId, Diagnostic, ErrCode, FileId, Interner, Span, Symbol};
 use flint_syntax::ast::*;
 
 use crate::api::Analysis;
 use crate::graph::ModuleId;
 use crate::resolve::{DefKind, Res};
 
-use flint_types::ty::{CtorParamId, Kind, Ty, TyVarId, Unifier};
+use flint_types::ty::{CtorParamId, Kind, Ty, TyPrinter, TyVarId, Unifier};
 
 // ============================================================================
 // Public output types
@@ -170,6 +170,20 @@ pub struct InstanceRow {
     /// The number of `_` holes in the impl target (`impl Monad<Result<_, E>>`
     /// has one).
     pub hole_count: u32,
+    /// Per-**argument-position** trait bounds the instance is conditional on:
+    /// argument `i` of a concrete `Head<…>` must itself satisfy every trait in
+    /// `auto_bounds[i]` for this row to apply (read back by
+    /// `body::BodyChecker::has_instance`). A `derive` over `type Pair<A, B>`
+    /// records the derived trait on every parameter — `derive impl Encode<Pair>`
+    /// → `[[Encode], [Encode]]`, standing for the generated
+    /// `impl<A: Encode, B: Encode> Encode<Pair<A, B>>`. A hand-written generic
+    /// impl records its generics' declared bounds at the position each generic
+    /// occupies in the head — `impl<A: Eq> Eq<Option<A>>` → `[[Eq]]`. Positions
+    /// with no bound (`_` holes, concrete arguments, non-generic derived types)
+    /// hold `[]`, i.e. add no constraint — so a nominal instance (`Monad`, a
+    /// user trait) resolves unconditionally. (`docs/type-system-and-errors.md`
+    /// derive §, grammar `DeriveDecl`.)
+    pub auto_bounds: Vec<Vec<DefId>>,
 }
 
 // ============================================================================
@@ -194,6 +208,10 @@ fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
     ck.build_prelude();
     ck.lower_all();
     ck.check_coherence();
+    // M6: with every coherence row (hand impls + derives) in place, discharge
+    // each derive's per-field instance obligations (E-DERIVE-FIELD) and generate
+    // its typed-HIR impl method(s).
+    ck.finish_derives();
     // Build the printable-name map (all real defs + synthetic builtins) before
     // body checking, which needs it for diagnostic type printing.
     let mut names = BTreeMap::new();
@@ -267,6 +285,24 @@ struct TypeCk<'a> {
     diags: Vec<Diagnostic>,
     /// Body-check jobs collected during lowering + coherence.
     body_jobs: Vec<BodyJob>,
+    /// Standalone AST arenas holding compiler-generated derive method bodies.
+    /// A [`BodyJob::gen_ast`] indexes this vector.
+    derived_asts: Vec<Ast>,
+    /// Derives awaiting their field check + code generation, collected during
+    /// coherence and processed by [`TypeCk::finish_derives`] once every row
+    /// exists.
+    pending_derives: Vec<PendingDerive>,
+}
+
+/// A `derive impl Trait<Type>` whose coherence row is recorded, awaiting the
+/// per-field instance check and impl-method generation.
+struct PendingDerive {
+    mid: ModuleId,
+    span: Span,
+    trait_def: DefId,
+    /// The derived type's head constructor (coherence key).
+    head: DefId,
+    ty_name: Symbol,
 }
 
 /// A body-checking job collected during signature lowering / coherence: the
@@ -283,6 +319,12 @@ struct BodyJob {
     is_async: bool,
     /// The body's declared `throws E` color, if any (§3.4).
     throws: Option<Ty>,
+    /// For a **compiler-generated** derive method body: the index into
+    /// [`TypeCk::derived_asts`] of the standalone AST arena holding the generated
+    /// expression tree (`body` indexes into *that* arena, not the module's). The
+    /// generated AST is run through the very same [`crate::body::BodyChecker`] as
+    /// hand-written code — no second checking path. `None` for ordinary bodies.
+    gen_ast: Option<usize>,
 }
 
 /// What a [`BodyJob`] belongs to.
@@ -366,6 +408,8 @@ impl<'a> TypeCk<'a> {
             instances: BTreeMap::new(),
             diags: Vec::new(),
             body_jobs: Vec::new(),
+            derived_asts: Vec::new(),
+            pending_derives: Vec::new(),
         }
     }
 
@@ -519,6 +563,21 @@ impl<'a> TypeCk<'a> {
             ("parseInt", "Std.Number"),
             ("intToString", "Std.Number"),
             ("numberToString", "Std.Number"),
+            // M6 derive-runtime combinators the generated impls call. Prelude so a
+            // generated impl in any module resolves them without an import.
+            ("thenCmp", "Std.Control"),
+            ("cmpEqual", "Std.Control"),
+            ("hashCombine", "Std.Control"),
+            ("cmpField", "Std.Derive"),
+            ("showField", "Std.Derive"),
+            ("hashField", "Std.Derive"),
+            ("variantHash", "Std.Derive"),
+            ("jsonEmptyObject", "Std.Derive"),
+            ("jsonInsert", "Std.Derive"),
+            ("encodeField", "Std.Derive"),
+            ("decodeField", "Std.Derive"),
+            ("decodeTag", "Std.Derive"),
+            ("failDecode", "Std.Derive"),
         ];
         for (name, path) in std_values {
             if let Some(d) = self.lookup_value(path, name) {
@@ -571,6 +630,7 @@ impl<'a> TypeCk<'a> {
                         body: f.body,
                         is_async: sig.is_async,
                         throws: sig.throws.clone(),
+                        gen_ast: None,
                     });
                     self.sigs.insert(d, Signature::Fn(sig));
                 }
@@ -588,6 +648,7 @@ impl<'a> TypeCk<'a> {
                         body: *value,
                         is_async: false,
                         throws: None,
+                        gen_ast: None,
                     });
                     self.sigs.insert(d, Signature::Let(t));
                 }
@@ -677,6 +738,7 @@ impl<'a> TypeCk<'a> {
                                 body,
                                 is_async: sig_item.sig.is_async,
                                 throws: sig_item.sig.throws.clone(),
+                                gen_ast: None,
                             });
                         }
                     }
@@ -1200,9 +1262,15 @@ impl<'a> TypeCk<'a> {
                 body: f.body,
                 is_async: sig.is_async,
                 throws: sig.throws.clone(),
+                gen_ast: None,
             });
         }
 
+        // Capture the impl's per-argument bounds so instance resolution stays
+        // conditional on the type arguments (`impl<A: Eq> Eq<Option<A>>` must
+        // reject `Option<NoEq>` through this row, not only a structural
+        // fallback). See `InstanceRow::auto_bounds`.
+        let auto_bounds = self.impl_arg_bounds(mid, generics, target);
         self.insert_instance(
             (trait_def, key_head),
             InstanceRow {
@@ -1213,8 +1281,41 @@ impl<'a> TypeCk<'a> {
                 span: decl.span,
                 methods,
                 hole_count,
+                auto_bounds,
             },
         );
+    }
+
+    /// Per-argument-position trait bounds for a hand-written `impl`'s head. A
+    /// bare generic-variable argument carries that generic's declared bounds
+    /// (`impl<A: Eq> Eq<Option<A>>` → `[[Eq]]`); a `_` hole or any non-bare
+    /// (concrete or nested) argument carries none. Bare-variable head arguments
+    /// are the coherent head-normal form every std conditional instance uses.
+    fn impl_arg_bounds(
+        &self,
+        mid: ModuleId,
+        generics: &[GenericParam],
+        target: &ImplTarget,
+    ) -> Vec<Vec<DefId>> {
+        let ast = self.analysis.graph.ast_of(mid);
+        target
+            .args
+            .iter()
+            .map(|arg| {
+                let ImplArg::Type(tid) = arg else {
+                    return Vec::new();
+                };
+                if let TypeKind::App { head, args } = &ast.type_(*tid).kind {
+                    if args.is_empty() && head.len() == 1 {
+                        let name = head[0].name;
+                        if let Some(g) = generics.iter().find(|g| g.name == name) {
+                            return self.resolve_bounds(mid, &g.bounds);
+                        }
+                    }
+                }
+                Vec::new()
+            })
+            .collect()
     }
 
     fn check_derive(&mut self, mid: ModuleId, decl: &Decl, trait_name: Symbol, ty_name: Symbol) {
@@ -1260,11 +1361,37 @@ impl<'a> TypeCk<'a> {
                 return;
             }
         };
+        // RULING (M6): a derive TARGET may not be a type alias. Coherence and
+        // ownership are keyed on the alias-EXPANDED head, but the orphan check
+        // above only sees the UNEXPANDED alias — so `import Other (Base); type
+        // Alias = Base; derive impl Eq<Alias>` would mint an `Eq<Base>` row
+        // owned by the aliasing module (an orphan bypass), and lets an
+        // alias-to-record derive silently while alias-to-scalar errored. Reject
+        // every alias target uniformly and direct the user to derive the
+        // underlying record/enum in its defining module.
+        if self.aliases.contains_key(&head) {
+            self.emit(
+                ErrCode::DeriveUnsupported,
+                decl.span,
+                format!(
+                    "cannot derive `{tname}` for the type alias `{}`: derive the underlying record or enum in the module that defines it",
+                    self.sym(ty_name)
+                ),
+            );
+            return;
+        }
         let key_head = self.expand_alias_head(head);
-        // NOTE (M6 hook): E-DERIVE-FIELD (a field/payload type lacking the
-        // needed instance) is NOT checked here — it needs per-field instance
-        // resolution over the (curated) std codec instances, which slice A does
-        // not build. The coherence row is still recorded.
+        // Auto-bounds: every type parameter of the derived type gets the derived
+        // trait as a bound (`docs/type-system-and-errors.md` derive §: "auto-add
+        // bounds per parameter" — `derive impl Encode<Pair>` over `Pair<A, B>`
+        // generates `impl<A: Encode, B: Encode> Encode<Pair<A, B>>`). This is the
+        // literal per-parameter rule the spec states (no phantom-usage carve-out).
+        let n_params = self.type_param_count(key_head);
+        let auto_bounds: Vec<Vec<DefId>> = (0..n_params).map(|_| vec![trait_def]).collect();
+        // Record the coherence row now (before the field check), so mutually- and
+        // self-recursive derives all see each other's rows when their field
+        // obligations are discharged in `finish_derives` (a fixpoint by
+        // construction: assume every derive holds, then verify each field).
         self.insert_instance(
             (trait_def, key_head),
             InstanceRow {
@@ -1275,8 +1402,19 @@ impl<'a> TypeCk<'a> {
                 span: decl.span,
                 methods: Vec::new(),
                 hole_count: 0,
+                auto_bounds,
             },
         );
+        // Defer the per-field/variant instance check (E-DERIVE-FIELD) and code
+        // generation to `finish_derives`, which runs after ALL coherence rows
+        // (including sibling derives) exist.
+        self.pending_derives.push(PendingDerive {
+            mid,
+            span: decl.span,
+            trait_def,
+            head: key_head,
+            ty_name,
+        });
     }
 
     fn check_orphan(
@@ -1705,9 +1843,13 @@ impl<'a> TypeCk<'a> {
         let mut diags = Vec::new();
         let mut typed = crate::hir::TypedProject::default();
         for job in &self.body_jobs {
-            // Use the fixity-reassociated AST for this module (operator chains
-            // rewritten to calls); every module has an entry.
-            let ast = &reassoc[&job.mid];
+            // A compiler-generated derive body lives in its own arena; ordinary
+            // bodies use the fixity-reassociated module AST (operator chains
+            // rewritten to calls). Either way it flows through the SAME checker.
+            let ast = match job.gen_ast {
+                Some(i) => &self.derived_asts[i],
+                None => &reassoc[&job.mid],
+            };
             let res = BodyChecker::check_fn(
                 &cx,
                 job.mid,
@@ -1745,10 +1887,849 @@ impl<'a> TypeCk<'a> {
         (diags, typed)
     }
 
+    // ================================================================
+    // M6: derive — field obligations + typed-HIR generation
+    //
+    // A `derive impl Trait<Type>` becomes a real instance: the type's structure
+    // is traversed at derive time (records field-wise, enums variant/payload-
+    // wise) to (a) discharge each component's `Trait` obligation (E-DERIVE-FIELD)
+    // and (b) GENERATE the impl method as an AST, run through the SAME body
+    // checker as hand-written code — the checker validates the generator, there
+    // is no second checking path. All coherence rows exist before this runs, so
+    // recursive and mutually-recursive derives resolve by construction (a
+    // coinductive fixpoint: every derive is assumed to hold while its own fields
+    // are checked). Auto-bounds follow the spec literally: every type parameter
+    // gets the derived trait as a bound (recorded on the instance row).
+    // ================================================================
+
+    /// Number of type parameters of a nominal head, `0` if unknown.
+    fn type_param_count(&self, head: DefId) -> usize {
+        match self.sigs.get(&head) {
+            Some(Signature::Record { params, .. }) => params.len(),
+            Some(Signature::Enum { params, .. }) => params.len(),
+            Some(Signature::Alias { params, .. }) => params.len(),
+            Some(Signature::ForeignType { params }) => params.len(),
+            _ => self
+                .kinds
+                .get(&head)
+                .map(|k| k.arity() as usize)
+                .unwrap_or(0),
+        }
+    }
+
+    /// Discharge every pending derive's field obligations, then generate its
+    /// impl method(s). Runs after all coherence rows are recorded.
+    ///
+    /// Field checking runs as a **fixpoint over row removal**. All rows were
+    /// seeded (in `check_derive`) before any field is checked, so a self- or
+    /// mutually-recursive derive sees its own/its sibling's in-progress row. But
+    /// a derive whose obligations fail must not leave a dangling method-less row
+    /// that `has_instance`/M7 would treat as present — so on failure its row is
+    /// REMOVED. Removal can invalidate another derive that only passed because it
+    /// saw the now-removed row, so we iterate: re-check every still-valid derive
+    /// against the shrinking table until no row is removed. Only then do we emit
+    /// the `E-DERIVE-FIELD` diagnostics (against the final table, so a dependent
+    /// of a failed derive reports its own cascade error) and generate the impl
+    /// methods for the survivors.
+    fn finish_derives(&mut self) {
+        let pending = std::mem::take(&mut self.pending_derives);
+        // Precompute each derive's structure (records/enums only). A non-record/
+        // enum head (foreign/trait; aliases were already rejected at the derive
+        // site) is reported once here and takes no further part.
+        let infos: Vec<Option<DeriveInfo>> = pending
+            .iter()
+            .map(|pd| self.derive_shape_info(pd))
+            .collect();
+        let mut valid: Vec<bool> = infos.iter().map(|i| i.is_some()).collect();
+        // Fixpoint: drop any derive whose fields fail against the current table,
+        // removing its row; repeat until stable.
+        loop {
+            let mut changed = false;
+            for (i, pd) in pending.iter().enumerate() {
+                if !valid[i] {
+                    continue;
+                }
+                let info = infos[i].as_ref().unwrap();
+                if !self.derive_field_failures(pd, info).is_empty() {
+                    valid[i] = false;
+                    self.instances.remove(&(pd.trait_def, pd.head));
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Emit field errors for the failed derives and generate methods for the
+        // survivors, both against the final (post-removal) instance table.
+        for (i, pd) in pending.iter().enumerate() {
+            let Some(info) = &infos[i] else {
+                continue;
+            };
+            if valid[i] {
+                self.generate_derive_method(pd, &info.params, &info.shape);
+            } else {
+                for (where_, ty, missing) in self.derive_field_failures(pd, info) {
+                    let trait_name = self.head_name(pd.trait_def);
+                    self.emit(
+                        ErrCode::DeriveField,
+                        pd.span,
+                        format!(
+                            "cannot derive `{trait_name}` for `{}`: {where_} (of type `{}`) has no `{trait_name}<{}>` instance",
+                            self.sym(pd.ty_name),
+                            self.print_derive_ty(&ty, &info.params),
+                            self.print_derive_ty(&missing, &info.params),
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Resolve a pending derive's structure (generic params, generator shape,
+    /// and the per-component field-obligation list). Records and enums only —
+    /// any other head is reported `E-DERIVE-UNSUPPORTED` once and yields `None`.
+    fn derive_shape_info(&mut self, pd: &PendingDerive) -> Option<DeriveInfo> {
+        match self.sigs.get(&pd.head).cloned() {
+            Some(Signature::Record { params, fields }) => {
+                let names = fields.iter().map(|(n, _)| *n).collect();
+                let field_check = fields
+                    .iter()
+                    .map(|(n, t)| (format!("field `{}`", self.sym(*n)), t.clone()))
+                    .collect();
+                Some(DeriveInfo {
+                    params,
+                    shape: DeriveShape::Record(names),
+                    field_check,
+                })
+            }
+            Some(Signature::Enum { params, variants }) => {
+                let vs = variants.iter().map(|(n, tys)| (*n, tys.len())).collect();
+                let mut field_check = Vec::new();
+                for (n, tys) in &variants {
+                    for (i, t) in tys.iter().enumerate() {
+                        field_check.push((
+                            format!("variant `{}` payload #{i}", self.sym(*n)),
+                            t.clone(),
+                        ));
+                    }
+                }
+                Some(DeriveInfo {
+                    params,
+                    shape: DeriveShape::Enum(vs),
+                    field_check,
+                })
+            }
+            _ => {
+                let trait_name = self.head_name(pd.trait_def);
+                self.emit(
+                    ErrCode::DeriveUnsupported,
+                    pd.span,
+                    format!(
+                        "cannot derive `{trait_name}` for `{}`: only records and enums have derivable structure",
+                        self.sym(pd.ty_name)
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// Every field/payload of `pd` that lacks the derived instance under the
+    /// CURRENT instance table, as `(where, field-type, missing-sub-type)`.
+    /// Empty ⇒ the derive is satisfiable. A bare type parameter is covered by
+    /// its auto-bound (`derive_missing`).
+    fn derive_field_failures(
+        &self,
+        pd: &PendingDerive,
+        info: &DeriveInfo,
+    ) -> Vec<(String, Ty, Ty)> {
+        let param_vars: HashSet<TyVarId> = info.params.iter().map(|g| g.var).collect();
+        let mut out = Vec::new();
+        for (where_, ty) in &info.field_check {
+            if let Some(missing) = self.derive_missing(pd.trait_def, ty, &param_vars) {
+                out.push((where_.clone(), ty.clone(), missing));
+            }
+        }
+        out
+    }
+
+    /// The innermost sub-type of `ty` that lacks a `trait_def` instance, or
+    /// `None` if the whole type is derivable. All six derivable traits resolve
+    /// structurally here (scalar base cases, tuple/record/args field-wise) plus
+    /// the recorded instance rows (std + sibling derives). A bare type parameter
+    /// is satisfied by its auto-bound.
+    fn derive_missing(
+        &self,
+        trait_def: DefId,
+        ty: &Ty,
+        param_vars: &HashSet<TyVarId>,
+    ) -> Option<Ty> {
+        let ty = self.expand_ty_full(ty, 0);
+        match &ty {
+            Ty::Error => None,
+            Ty::Var(_) => {
+                // A parameter variable (the only vars a well-formed field type
+                // carries) is covered by the derived type's auto-bound; any other
+                // variable stays permissive. Either way: satisfied.
+                let _ = param_vars;
+                None
+            }
+            Ty::Tuple(es) => es
+                .iter()
+                .find_map(|e| self.derive_missing(trait_def, e, param_vars)),
+            Ty::Record { fields, .. } => fields
+                .iter()
+                .find_map(|(_, t)| self.derive_missing(trait_def, t, param_vars)),
+            Ty::Fn { .. } | Ty::CtorParam { .. } => Some(ty.clone()),
+            Ty::Ctor { head, args } => {
+                if self.instances.contains_key(&(trait_def, *head)) {
+                    return args
+                        .iter()
+                        .find_map(|a| self.derive_missing(trait_def, a, param_vars));
+                }
+                if self.is_scalar_head(*head) {
+                    return None;
+                }
+                Some(ty.clone())
+            }
+        }
+    }
+
+    /// Fully expand type-alias applications throughout `ty` (top-level and
+    /// nested), so instance keying is alias-transparent.
+    fn expand_ty_full(&self, ty: &Ty, depth: u32) -> Ty {
+        if depth > 64 {
+            return ty.clone();
+        }
+        match ty {
+            Ty::Ctor { head, args } => {
+                let eargs: Vec<Ty> = args
+                    .iter()
+                    .map(|a| self.expand_ty_full(a, depth + 1))
+                    .collect();
+                if let Some((pvars, body)) = self.aliases.get(head) {
+                    let map: HashMap<TyVarId, Ty> =
+                        pvars.iter().copied().zip(eargs.iter().cloned()).collect();
+                    return self.expand_ty_full(&subst_vars_map(body, &map), depth + 1);
+                }
+                Ty::Ctor {
+                    head: *head,
+                    args: eargs,
+                }
+            }
+            Ty::Tuple(es) => Ty::Tuple(
+                es.iter()
+                    .map(|e| self.expand_ty_full(e, depth + 1))
+                    .collect(),
+            ),
+            Ty::Record { fields, row } => Ty::Record {
+                fields: fields
+                    .iter()
+                    .map(|(n, t)| (*n, self.expand_ty_full(t, depth + 1)))
+                    .collect(),
+                row: *row,
+            },
+            Ty::Fn {
+                params,
+                ret,
+                throws,
+            } => Ty::Fn {
+                params: params
+                    .iter()
+                    .map(|p| self.expand_ty_full(p, depth + 1))
+                    .collect(),
+                ret: Box::new(self.expand_ty_full(ret, depth + 1)),
+                throws: throws
+                    .as_ref()
+                    .map(|t| Box::new(self.expand_ty_full(t, depth + 1))),
+            },
+            Ty::CtorParam { param, args } => Ty::CtorParam {
+                param: *param,
+                args: args
+                    .iter()
+                    .map(|a| self.expand_ty_full(a, depth + 1))
+                    .collect(),
+            },
+            Ty::Var(_) | Ty::Error => ty.clone(),
+        }
+    }
+
+    fn is_scalar_head(&self, head: DefId) -> bool {
+        ["Int", "Number", "String", "Char", "Bool", "Unit"]
+            .iter()
+            .any(|n| self.prelude.get(&self.intern(n)) == Some(&head))
+    }
+
+    /// Print a `Ty` for an E-DERIVE-FIELD message, naming the derived type's
+    /// parameter variables by their source names.
+    fn print_derive_ty(&self, ty: &Ty, params: &[GenericInfo]) -> String {
+        let vn: HashMap<TyVarId, String> =
+            params.iter().map(|g| (g.var, self.sym(g.name))).collect();
+        let head = |d: DefId| self.head_name(d);
+        let var = |v: TyVarId| vn.get(&v).cloned();
+        let cp = |c: CtorParamId| format!("M{}", c.0);
+        let p = TyPrinter::new(self.interner, &head, &var, &cp);
+        p.print(ty)
+    }
+
+    /// Generate the impl method for one derive as an AST and enqueue a
+    /// [`BodyJob`] over it (checked by the ordinary body checker).
+    fn generate_derive_method(
+        &mut self,
+        pd: &PendingDerive,
+        params: &[GenericInfo],
+        shape: &DeriveShape,
+    ) {
+        let trait_name = self.head_name(pd.trait_def);
+        let Some(Signature::Trait(tsig)) = self.sigs.get(&pd.trait_def).cloned() else {
+            return;
+        };
+        let Some(item) = tsig.items.first().cloned() else {
+            return;
+        };
+        let Some(tparam) = tsig.params.first().and_then(|p| p.var) else {
+            return;
+        };
+        // The concrete head type `Head<paramvars…>` and the substituted method
+        // param / return / throws types.
+        let head_ty = Ty::ctor(pd.head, params.iter().map(|g| Ty::Var(g.var)).collect());
+        let m_params: Vec<Ty> = item
+            .sig
+            .params
+            .iter()
+            .map(|p| subst_var(p, tparam, &head_ty))
+            .collect();
+        let ret = subst_var(&item.sig.ret, tparam, &head_ty);
+        let throws = item
+            .sig
+            .throws
+            .as_ref()
+            .map(|t| subst_var(t, tparam, &head_ty));
+        // The method's generics = the type's parameters, each carrying the
+        // derived trait as its auto-bound.
+        let generics: Vec<GenericInfo> = params
+            .iter()
+            .map(|g| GenericInfo {
+                name: g.name,
+                var: g.var,
+                bounds: vec![pd.trait_def],
+            })
+            .collect();
+
+        let self_s = self.intern("self");
+        let other_s = self.intern("other");
+        let u_s = self.intern("u");
+        let mut ast = Ast::new();
+        let mut b = AstBuilder {
+            ast: &mut ast,
+            interner: self.interner,
+        };
+        let (names, body) = match trait_name.as_str() {
+            "Eq" => (vec![self_s, other_s], b.gen_eq(self_s, other_s, shape)),
+            "Ord" => (vec![self_s, other_s], b.gen_ord(self_s, other_s, shape)),
+            "Show" => (
+                vec![self_s],
+                b.gen_show(self_s, &self.sym(pd.ty_name), shape),
+            ),
+            "Hash" => (vec![self_s], b.gen_hash(self_s, shape)),
+            "Encode" => (vec![self_s], b.gen_encode(self_s, shape)),
+            "Decode" => (
+                vec![u_s],
+                b.gen_decode(u_s, pd.ty_name, &self.sym(pd.ty_name), shape),
+            ),
+            _ => return,
+        };
+        let pairs: Vec<(Symbol, Ty)> = names.into_iter().zip(m_params).collect();
+        let idx = self.derived_asts.len();
+        self.derived_asts.push(ast);
+        self.body_jobs.push(BodyJob {
+            mid: pd.mid,
+            target: JobTarget::Method {
+                trait_def: pd.trait_def,
+                head: pd.head,
+                method: item.name,
+            },
+            params: pairs,
+            generics,
+            ret,
+            body,
+            is_async: false,
+            throws,
+            gen_ast: Some(idx),
+        });
+    }
+
     // ---- diagnostics ---------------------------------------------------
 
     fn emit(&mut self, code: ErrCode, span: Span, msg: String) {
         self.diags.push(Diagnostic::new(code, span, msg));
+    }
+}
+
+/// A pending derive's resolved structure: its generic parameters, the shape the
+/// generators consume, and the per-component field-obligation list.
+struct DeriveInfo {
+    params: Vec<GenericInfo>,
+    shape: DeriveShape,
+    field_check: Vec<(String, Ty)>,
+}
+
+/// The derivable structure of a type, as needed by the generators (types are
+/// consulted only by the field-obligation check, not here).
+enum DeriveShape {
+    /// Record field names, in canonical (sorted) order.
+    Record(Vec<Symbol>),
+    /// Enum variants as `(name, payload arity)`, in declaration order.
+    Enum(Vec<(Symbol, usize)>),
+}
+
+/// A tiny AST-emitting helper: it pushes nodes into a fresh arena and returns
+/// their ids. Every generated derive body is built through this and then run
+/// through the ordinary [`crate::body::BodyChecker`].
+struct AstBuilder<'x> {
+    ast: &'x mut Ast,
+    interner: &'x Interner,
+}
+
+impl AstBuilder<'_> {
+    fn sp(&self) -> Span {
+        Span::new(FileId(0), 0, 0)
+    }
+    fn e(&mut self, k: ExprKind) -> ExprId {
+        let span = self.sp();
+        self.ast.push_expr(Expr { kind: k, span })
+    }
+    fn p(&mut self, k: PatKind) -> PatId {
+        let span = self.sp();
+        self.ast.push_pat(Pat { kind: k, span })
+    }
+    fn ident(&mut self, name: Symbol) -> ExprId {
+        self.e(ExprKind::Ident(name))
+    }
+    fn ident_str(&mut self, name: &str) -> ExprId {
+        let s = self.interner.intern(name);
+        self.ident(s)
+    }
+    fn field(&mut self, base: ExprId, name: Symbol) -> ExprId {
+        self.e(ExprKind::Field { base, name })
+    }
+    fn call(&mut self, callee: ExprId, args: Vec<ExprId>) -> ExprId {
+        self.e(ExprKind::Call { callee, args })
+    }
+    /// `helper(args…)` — a call to a prelude function.
+    fn prelude_call(&mut self, name: &str, args: Vec<ExprId>) -> ExprId {
+        let f = self.ident_str(name);
+        self.call(f, args)
+    }
+    fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId) -> ExprId {
+        self.e(ExprKind::Binary { op, lhs, rhs })
+    }
+    fn bool_lit(&mut self, v: bool) -> ExprId {
+        self.e(ExprKind::Lit(Lit::Bool(v)))
+    }
+    fn int_lit(&mut self, n: i64) -> ExprId {
+        let s = self.interner.intern(&n.to_string());
+        self.e(ExprKind::Lit(Lit::Int(s)))
+    }
+    /// A string literal whose *value* is `content` (the arena stores the source
+    /// text with surrounding quotes, as the lexer would).
+    fn str_lit(&mut self, content: &str) -> ExprId {
+        let s = self.interner.intern(&format!("\"{content}\""));
+        self.e(ExprKind::Lit(Lit::Str(s)))
+    }
+    fn str_pat(&mut self, content: &str) -> PatId {
+        let s = self.interner.intern(&format!("\"{content}\""));
+        self.p(PatKind::Lit(Lit::Str(s)))
+    }
+    fn path_of(&mut self, name: Symbol) -> Vec<PathSeg> {
+        let span = self.sp();
+        vec![PathSeg { name, span }]
+    }
+    fn ctor_ref(&mut self, name: Symbol) -> ExprId {
+        let path = self.path_of(name);
+        self.e(ExprKind::Ctor {
+            path,
+            type_args: Vec::new(),
+        })
+    }
+    fn variant_ctor(&mut self, name: Symbol, args: Vec<ExprId>) -> ExprId {
+        if args.is_empty() {
+            self.ctor_ref(name)
+        } else {
+            let c = self.ctor_ref(name);
+            self.call(c, args)
+        }
+    }
+    fn record_ctor(&mut self, name: Symbol, fields: Vec<FieldInit>) -> ExprId {
+        let path = self.path_of(name);
+        self.e(ExprKind::Record {
+            ctor: Some(path),
+            fields,
+            spread: None,
+        })
+    }
+    fn field_init(&mut self, name: Symbol, value: ExprId) -> FieldInit {
+        let span = self.sp();
+        FieldInit {
+            name,
+            value: Some(value),
+            span,
+        }
+    }
+    fn match_e(&mut self, scrutinee: ExprId, arms: Vec<MatchArm>) -> ExprId {
+        self.e(ExprKind::Match { scrutinee, arms })
+    }
+    fn arm(&mut self, pat: PatId, body: ExprId) -> MatchArm {
+        let span = self.sp();
+        MatchArm {
+            pat,
+            guard: None,
+            body,
+            span,
+        }
+    }
+    fn bind_pat(&mut self, name: Symbol) -> PatId {
+        self.p(PatKind::Bind(name))
+    }
+    fn wild_pat(&mut self) -> PatId {
+        self.p(PatKind::Wildcard)
+    }
+    /// A variant pattern whose payload elements are all wildcards (arity fixed),
+    /// for match arms that only need to identify the variant.
+    fn variant_wild_pat(&mut self, name: Symbol, arity: usize) -> PatId {
+        let payload = (0..arity).map(|_| self.wild_pat()).collect();
+        self.p(PatKind::Variant { name, payload })
+    }
+    /// `match scrut { V0 _.. -> 0, V1 _.. -> 1, … }` — the DECLARATION-ORDER
+    /// index of `scrut`'s variant, used to order values of different variants in
+    /// a derived `Ord`. Exhaustive over the enum's variants.
+    fn variant_index_expr(&mut self, scrut: Symbol, variants: &[(Symbol, usize)]) -> ExprId {
+        let mut arms = Vec::new();
+        for (i, (vname, arity)) in variants.iter().enumerate() {
+            let pat = self.variant_wild_pat(*vname, *arity);
+            let idx = self.int_lit(i as i64);
+            arms.push(self.arm(pat, idx));
+        }
+        let s = self.ident(scrut);
+        self.match_e(s, arms)
+    }
+    fn variant_pat(&mut self, name: Symbol, arity: usize) -> (PatId, Vec<Symbol>) {
+        let mut binds = Vec::new();
+        let mut pats = Vec::new();
+        for i in 0..arity {
+            let s = self.interner.intern(&format!("p{i}"));
+            binds.push(s);
+            pats.push(self.bind_pat(s));
+        }
+        (
+            self.p(PatKind::Variant {
+                name,
+                payload: pats,
+            }),
+            binds,
+        )
+    }
+
+    // ---- per-trait generators -----------------------------------------
+
+    fn gen_eq(&mut self, self_s: Symbol, other_s: Symbol, shape: &DeriveShape) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                let f = fields.clone();
+                self.eq_of_fields(self_s, other_s, &f)
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let (lpat, lbinds) = self.variant_pat(*vname, *arity);
+                    // inner match on `other`
+                    let (rpat, rbinds) = self.variant_pat(*vname, *arity);
+                    let mut acc: Option<ExprId> = None;
+                    for (lb, rb) in lbinds.iter().zip(rbinds.iter()) {
+                        let l = self.ident(*lb);
+                        let r = self.ident(*rb);
+                        let eq = self.binary(BinOp::Eq, l, r);
+                        acc = Some(match acc {
+                            None => eq,
+                            Some(a) => self.binary(BinOp::And, a, eq),
+                        });
+                    }
+                    let same = acc.unwrap_or_else(|| self.bool_lit(true));
+                    let same_arm = self.arm(rpat, same);
+                    let wild = self.wild_pat();
+                    let f = self.bool_lit(false);
+                    let wild_arm = self.arm(wild, f);
+                    let other = self.ident(other_s);
+                    let inner = self.match_e(other, vec![same_arm, wild_arm]);
+                    arms.push(self.arm(lpat, inner));
+                }
+                let scrut = self.ident(self_s);
+                self.match_e(scrut, arms)
+            }
+        }
+    }
+
+    fn eq_of_fields(&mut self, self_s: Symbol, other_s: Symbol, fields: &[Symbol]) -> ExprId {
+        let mut acc: Option<ExprId> = None;
+        for fname in fields {
+            let s = self.ident(self_s);
+            let sf = self.field(s, *fname);
+            let o = self.ident(other_s);
+            let of = self.field(o, *fname);
+            let eq = self.binary(BinOp::Eq, sf, of);
+            acc = Some(match acc {
+                None => eq,
+                Some(a) => self.binary(BinOp::And, a, eq),
+            });
+        }
+        acc.unwrap_or_else(|| self.bool_lit(true))
+    }
+
+    fn gen_ord(&mut self, self_s: Symbol, other_s: Symbol, shape: &DeriveShape) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                let f = fields.clone();
+                self.cmp_of_fields(self_s, other_s, &f)
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let (lpat, lbinds) = self.variant_pat(*vname, *arity);
+                    let (rpat, rbinds) = self.variant_pat(*vname, *arity);
+                    // same-variant: lexicographic payload compare.
+                    let mut acc: Option<ExprId> = None;
+                    for (lb, rb) in lbinds.iter().zip(rbinds.iter()).rev() {
+                        let r = self.ident(*rb);
+                        let l = self.ident(*lb);
+                        let c = self.prelude_call("cmpField", vec![l, r]);
+                        acc = Some(match acc {
+                            None => c,
+                            Some(rest) => self.prelude_call("thenCmp", vec![c, rest]),
+                        });
+                    }
+                    let same = acc.unwrap_or_else(|| self.prelude_call("cmpEqual", vec![]));
+                    let same_arm = self.arm(rpat, same);
+                    // Different variant: compare by DECLARATION-ORDER index. The
+                    // index is emitted here as generated, checker-verified code
+                    // (a `match` yielding each variant's 0-based position), so the
+                    // declaration-order semantics live in Flint, not a JS stub.
+                    let wild = self.wild_pat();
+                    let si = self.variant_index_expr(self_s, &variants);
+                    let oi = self.variant_index_expr(other_s, &variants);
+                    let dflt = self.prelude_call("cmpField", vec![si, oi]);
+                    let wild_arm = self.arm(wild, dflt);
+                    let other = self.ident(other_s);
+                    let inner = self.match_e(other, vec![same_arm, wild_arm]);
+                    arms.push(self.arm(lpat, inner));
+                }
+                let scrut = self.ident(self_s);
+                self.match_e(scrut, arms)
+            }
+        }
+    }
+
+    fn cmp_of_fields(&mut self, self_s: Symbol, other_s: Symbol, fields: &[Symbol]) -> ExprId {
+        let mut acc: Option<ExprId> = None;
+        for fname in fields.iter().rev() {
+            let s = self.ident(self_s);
+            let sf = self.field(s, *fname);
+            let o = self.ident(other_s);
+            let of = self.field(o, *fname);
+            let c = self.prelude_call("cmpField", vec![sf, of]);
+            acc = Some(match acc {
+                None => c,
+                Some(rest) => self.prelude_call("thenCmp", vec![c, rest]),
+            });
+        }
+        acc.unwrap_or_else(|| self.prelude_call("cmpEqual", vec![]))
+    }
+
+    fn gen_show(&mut self, self_s: Symbol, ty_name: &str, shape: &DeriveShape) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                if fields.is_empty() {
+                    return self.str_lit(ty_name);
+                }
+                let fields = fields.clone();
+                let mut parts: Vec<ExprId> = Vec::new();
+                parts.push(self.str_lit(&format!("{ty_name} {{ ")));
+                for (i, fname) in fields.iter().enumerate() {
+                    if i > 0 {
+                        parts.push(self.str_lit(", "));
+                    }
+                    let label = self.str_lit(&format!("{}: ", self.resolve(*fname)));
+                    parts.push(label);
+                    let s = self.ident(self_s);
+                    let sf = self.field(s, *fname);
+                    let shown = self.prelude_call("showField", vec![sf]);
+                    parts.push(shown);
+                }
+                parts.push(self.str_lit(" }"));
+                self.concat_all(parts)
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let (pat, binds) = self.variant_pat(*vname, *arity);
+                    let vstr = self.resolve(*vname);
+                    let body = if *arity == 0 {
+                        self.str_lit(&vstr)
+                    } else {
+                        let mut parts: Vec<ExprId> = Vec::new();
+                        parts.push(self.str_lit(&format!("{vstr}(")));
+                        for (i, bnd) in binds.iter().enumerate() {
+                            if i > 0 {
+                                parts.push(self.str_lit(", "));
+                            }
+                            let x = self.ident(*bnd);
+                            let shown = self.prelude_call("showField", vec![x]);
+                            parts.push(shown);
+                        }
+                        parts.push(self.str_lit(")"));
+                        self.concat_all(parts)
+                    };
+                    arms.push(self.arm(pat, body));
+                }
+                let scrut = self.ident(self_s);
+                self.match_e(scrut, arms)
+            }
+        }
+    }
+
+    fn concat_all(&mut self, parts: Vec<ExprId>) -> ExprId {
+        let mut it = parts.into_iter();
+        let mut acc = it.next().expect("non-empty");
+        for p in it {
+            acc = self.binary(BinOp::Concat, acc, p);
+        }
+        acc
+    }
+
+    fn gen_hash(&mut self, self_s: Symbol, shape: &DeriveShape) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                let fields = fields.clone();
+                let mut acc = self.int_lit(17);
+                for fname in &fields {
+                    let s = self.ident(self_s);
+                    let sf = self.field(s, *fname);
+                    let h = self.prelude_call("hashField", vec![sf]);
+                    acc = self.prelude_call("hashCombine", vec![acc, h]);
+                }
+                acc
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let (pat, binds) = self.variant_pat(*vname, *arity);
+                    let s = self.ident(self_s);
+                    let mut acc = self.prelude_call("variantHash", vec![s]);
+                    for bnd in &binds {
+                        let x = self.ident(*bnd);
+                        let h = self.prelude_call("hashField", vec![x]);
+                        acc = self.prelude_call("hashCombine", vec![acc, h]);
+                    }
+                    arms.push(self.arm(pat, acc));
+                }
+                let scrut = self.ident(self_s);
+                self.match_e(scrut, arms)
+            }
+        }
+    }
+
+    fn gen_encode(&mut self, self_s: Symbol, shape: &DeriveShape) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                let fields = fields.clone();
+                let mut acc = self.prelude_call("jsonEmptyObject", vec![]);
+                for fname in &fields {
+                    let key = self.str_lit(&self.resolve(*fname));
+                    let s = self.ident(self_s);
+                    let sf = self.field(s, *fname);
+                    let val = self.prelude_call("encodeField", vec![sf]);
+                    acc = self.prelude_call("jsonInsert", vec![acc, key, val]);
+                }
+                acc
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let (pat, binds) = self.variant_pat(*vname, *arity);
+                    let mut acc = self.prelude_call("jsonEmptyObject", vec![]);
+                    // {"tag": "<Variant>"}
+                    let tag_key = self.str_lit("tag");
+                    let vstr = self.resolve(*vname);
+                    let tag_val_s = self.str_lit(&vstr);
+                    let tag_val = self.prelude_call("encodeField", vec![tag_val_s]);
+                    acc = self.prelude_call("jsonInsert", vec![acc, tag_key, tag_val]);
+                    for (i, bnd) in binds.iter().enumerate() {
+                        let key = self.str_lit(&format!("_{i}"));
+                        let x = self.ident(*bnd);
+                        let val = self.prelude_call("encodeField", vec![x]);
+                        acc = self.prelude_call("jsonInsert", vec![acc, key, val]);
+                    }
+                    arms.push(self.arm(pat, acc));
+                }
+                let scrut = self.ident(self_s);
+                self.match_e(scrut, arms)
+            }
+        }
+    }
+
+    fn gen_decode(
+        &mut self,
+        u_s: Symbol,
+        ty_name_sym: Symbol,
+        ty_name: &str,
+        shape: &DeriveShape,
+    ) -> ExprId {
+        match shape {
+            DeriveShape::Record(fields) => {
+                let fields = fields.clone();
+                let mut inits = Vec::new();
+                for fname in &fields {
+                    let u = self.ident(u_s);
+                    let key = self.str_lit(&self.resolve(*fname));
+                    let val = self.prelude_call("decodeField", vec![u, key]);
+                    inits.push(self.field_init(*fname, val));
+                }
+                self.record_ctor(ty_name_sym, inits)
+            }
+            DeriveShape::Enum(variants) => {
+                let variants = variants.clone();
+                let mut arms = Vec::new();
+                for (vname, arity) in &variants {
+                    let vstr = self.resolve(*vname);
+                    let pat = self.str_pat(&vstr);
+                    let mut args = Vec::new();
+                    for i in 0..*arity {
+                        let u = self.ident(u_s);
+                        let key = self.str_lit(&format!("_{i}"));
+                        args.push(self.prelude_call("decodeField", vec![u, key]));
+                    }
+                    let body = self.variant_ctor(*vname, args);
+                    arms.push(self.arm(pat, body));
+                }
+                // `_ => failDecode("unknown tag for <Ty>")`
+                let wild = self.wild_pat();
+                let msg = self.str_lit(&format!("unknown tag for {ty_name}"));
+                let fail = self.prelude_call("failDecode", vec![msg]);
+                arms.push(self.arm(wild, fail));
+                let u = self.ident(u_s);
+                let tag = self.prelude_call("decodeTag", vec![u]);
+                self.match_e(tag, arms)
+            }
+        }
+    }
+
+    fn resolve(&self, s: Symbol) -> String {
+        self.interner.resolve(s).to_string()
     }
 }
 

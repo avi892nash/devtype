@@ -103,6 +103,9 @@ export trait Show<T> {
 export trait Hash<T> {
   function hash(self: T) -> Int
 }
+export function thenCmp(a: Ordering, b: Ordering) -> Ordering
+export function cmpEqual() -> Ordering
+export function hashCombine(acc: Int, h: Int) -> Int
 export trait Functor<F<_>> {
   function map<A, B>(self: F<A>, f: (A) -> B) -> F<B>
 }
@@ -127,6 +130,24 @@ impl Monad<Promise<_>> {
   function pure<A>(x: A) -> Promise<A>
   function bind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>
 }
+
+========== Std.Derive ==========
+interface Std.Derive
+
+import Std.Control (Ordering)
+import Std.Json (Json)
+import Std.Unknown (Unknown, DecodeError)
+
+export function cmpField<T>(a: T, b: T) -> Ordering
+export function showField<T>(x: T) -> String
+export function hashField<T>(x: T) -> Int
+export function variantHash<T>(x: T) -> Int
+export function jsonEmptyObject() -> Json
+export function jsonInsert(obj: Json, key: String, value: Json) -> Json
+export function encodeField<T>(value: T) -> Json
+export function decodeField<T>(u: Unknown, name: String) -> T throws DecodeError
+export function decodeTag(u: Unknown) -> String throws DecodeError
+export function failDecode<T>(message: String) -> T throws DecodeError
 
 ========== Std.Effect ==========
 interface Std.Effect

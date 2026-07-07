@@ -1,0 +1,35 @@
+module Std.Derive
+
+// Foreign runtime primitives the M6 derive generators emit calls to. Each is a
+// thin, dictionary-free helper backed by the companion (Derive.ffi.js). They
+// are auto-imported (prelude), so a compiler-generated `impl` in any module
+// resolves them without an explicit import — the generated AST is otherwise
+// checked by the ordinary body checker with no special cases.
+
+import Std.Control (Ordering)
+import Std.Json (Json)
+import Std.Unknown (Unknown, DecodeError)
+
+// Component operations, dispatched by the runtime dictionary. The generated
+// code applies these to each field/payload (whose `Eq`/`Ord`/`Show`/`Hash`
+// obligation was already discharged at derive time, E-DERIVE-FIELD). Using a
+// dictionary-passing helper rather than a UFCS method keeps generation uniform
+// across scalars, nominals, tuples, and anonymous records.
+export foreign function cmpField<T>(a: T, b: T) -> Ordering
+export foreign function showField<T>(x: T) -> String
+export foreign function hashField<T>(x: T) -> Int
+
+// A deterministic seed hash of a value's runtime variant tag, mixed into the
+// derived `Hash` of an enum.
+export foreign function variantHash<T>(x: T) -> Int
+
+// JSON object assembly for derived `Encode`.
+export foreign function jsonEmptyObject() -> Json
+export foreign function jsonInsert(obj: Json, key: String, value: Json) -> Json
+export foreign function encodeField<T>(value: T) -> Json
+
+// `Unknown` field decoding for derived `Decode` (colored `throws DecodeError`,
+// matching the generated decoder's color).
+export foreign function decodeField<T>(u: Unknown, name: String) -> T throws DecodeError
+export foreign function decodeTag(u: Unknown) -> String throws DecodeError
+export foreign function failDecode<T>(message: String) -> T throws DecodeError

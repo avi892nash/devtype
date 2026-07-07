@@ -29,6 +29,21 @@ export trait Hash<T> {
   function hash(self: T) -> Int
 }
 
+// --- Derive runtime combinators (used by compiler-generated impls) ----------
+// These are ordinary std functions the M6 derive generators emit calls to; they
+// live here because they mention `Ordering` and its variants directly. They are
+// part of the auto-imported prelude so a generated impl in any module resolves
+// them without an explicit import.
+
+export function thenCmp(a: Ordering, b: Ordering) -> Ordering = match a {
+  Equal => b,
+  _ => a,
+}
+
+export function cmpEqual() -> Ordering = Equal
+
+export function hashCombine(acc: Int, h: Int) -> Int = acc * 31 + h
+
 // --- HKT-lite: constructor-parameter trait heads ---------------------------
 
 export trait Functor<F<_>> {

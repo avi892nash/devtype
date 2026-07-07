@@ -72,6 +72,12 @@ pub struct Parser<'a> {
     /// "nesting too deep" diagnostic per parse rather than one per over-deep
     /// frame.
     depth_exceeded: bool,
+    /// Interface (`.fli`) mode: function/impl-method bodies and module-scope
+    /// `let` initializers are ABSENT (erased in the interface). When set, a
+    /// missing body/initializer is accepted and stored as an `Error` sentinel
+    /// expression that interface rendering never prints. This is how the
+    /// single shared parser reads `.fli` files (no second grammar).
+    interface_mode: bool,
 }
 
 /// The result of a parse entry point: the produced root id plus the full arena
@@ -112,7 +118,15 @@ impl<'a> Parser<'a> {
             no_struct_literal: false,
             depth: 0,
             depth_exceeded: false,
+            interface_mode: false,
         }
+    }
+
+    /// Put the parser into interface (`.fli`) mode: bodyless function/impl-method
+    /// signatures and initializer-less module `let`s are accepted (see
+    /// [`Parser::interface_mode`]).
+    pub fn set_interface_mode(&mut self, on: bool) {
+        self.interface_mode = on;
     }
 
     // ------------------------------------------------------------------
@@ -2293,9 +2307,28 @@ impl<'a> Parser<'a> {
     /// grammar `TypeAlias` / `RecordDecl` — both begin `type Upper Generics? =`;
     /// the RHS decides (a `{`-led `RecordType` => RecordDecl).
     fn parse_type_or_record_decl(&mut self) -> PResult<DeclKind> {
-        self.expect(TokenKind::Type, "`type`")?;
+        let type_kw = self.expect(TokenKind::Type, "`type`")?.span;
         let (name, _) = self.expect_upper("a type name")?;
         let generics = self.parse_generics()?;
+        // Interface abstract type: `type Name<G>` with no `= Body` is an opaque
+        // (name + kind + arity only) type. Represent it as an empty record body
+        // so the interface deriver renders it identically (no exported field =>
+        // abstract).
+        if self.interface_mode && !self.at(TokenKind::Eq) {
+            self.expect_terminator();
+            let body = self.ast.push_type(Type {
+                kind: TypeKind::Record {
+                    fields: Vec::new(),
+                    row_tail: None,
+                },
+                span: type_kw,
+            });
+            return Ok(DeclKind::Record {
+                name,
+                generics,
+                body,
+            });
+        }
         self.expect(TokenKind::Eq, "`=` in type declaration")?;
         if self.at(TokenKind::LBrace) {
             let body = self.parse_record_type()?;
@@ -2317,6 +2350,16 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Enum, "`enum`")?;
         let (name, _) = self.expect_upper("an enum name")?;
         let generics = self.parse_generics()?;
+        // Interface abstract enum: `enum Name<G>` with no `{ .. }` is opaque
+        // (name + kind + arity only) — no constructible/matchable variants.
+        if self.interface_mode && !self.at(TokenKind::LBrace) {
+            self.expect_terminator();
+            return Ok(DeclKind::Enum {
+                name,
+                generics,
+                variants: Vec::new(),
+            });
+        }
         self.expect(TokenKind::LBrace, "`{` to open enum body")?;
         let mut variants = Vec::new();
         while !self.at(TokenKind::RBrace) && !self.is_eof() {
@@ -2618,9 +2661,24 @@ impl<'a> Parser<'a> {
             let e = self.parse_expr()?;
             self.expect_terminator();
             Ok(e)
+        } else if self.interface_mode {
+            // Interface signatures carry no body; store an Error sentinel that
+            // interface rendering never prints.
+            self.expect_terminator();
+            Ok(self.error_expr_here())
         } else {
             Err(self.err_here("expected a function body (`{ .. }` or `= expr`)"))
         }
+    }
+
+    /// A placeholder `Error` expression node at the current position, used as a
+    /// body/initializer sentinel in interface mode.
+    fn error_expr_here(&mut self) -> ExprId {
+        let span = self.span_here();
+        self.ast.push_expr(Expr {
+            kind: ExprKind::Error,
+            span,
+        })
     }
 
     /// grammar `MethodName = Ident | "pure"`.
@@ -2650,6 +2708,12 @@ impl<'a> Parser<'a> {
         }
         self.bump(); // :
         let ty = self.parse_type()?;
+        // Interface `let` lines carry a type but no initializer.
+        if self.interface_mode && !self.at(TokenKind::Eq) {
+            self.expect_terminator();
+            let value = self.error_expr_here();
+            return Ok(DeclKind::Let { name, ty, value });
+        }
         self.expect(TokenKind::Eq, "`=` in let declaration")?;
         let value = self.parse_expr()?;
         self.expect_terminator();
@@ -3002,6 +3066,103 @@ pub fn parse_file(src: &str, interner: &Interner, file: FileId) -> ParseResult<c
         ast: p.ast,
         diags,
     }
+}
+
+/// Parse a `.fli` interface file. An interface file is source syntax with two
+/// differences: the header keyword is `interface` (not `module`), and an
+/// optional bare `sealed` line may follow the header (the config-derived seal
+/// bit, §a). Everything below is ordinary `Import* Declaration*`, so we reuse
+/// [`parse_file`] by rewriting the header to `module` and stripping the `sealed`
+/// line, then record whether the seal marker was present.
+///
+/// This is the "interface entry point" M3 requires: it does NOT introduce a
+/// second grammar — the shared parser does all the work. Returns the parsed
+/// [`File`], its arena, diagnostics, and the seal flag.
+pub fn parse_interface(
+    src: &str,
+    interner: &Interner,
+    file: FileId,
+) -> (ParseResult<crate::ast::File>, bool) {
+    // Rewrite the leading `interface` keyword to `module` and drop the seal
+    // marker line, preserving byte layout so spans stay meaningful. The rewrite
+    // keeps the module path at the same column by padding `module` to the width
+    // of `interface`; a `sealed` marker line becomes blank.
+    //
+    // BYTE-OFFSET-PRESERVATION GUARD: the header rewrite substitutes
+    // `interface` (9 bytes) with `module` + 3 spaces (also 9 bytes) IN PLACE, so
+    // every byte after the header keeps its offset and diagnostic spans remain
+    // accurate. This invariant is checked at compile time below.
+    const _: () = assert!("interface".len() == "module   ".len());
+
+    let mut sealed = false;
+    let mut rewritten = String::with_capacity(src.len());
+    let mut header_done = false;
+    // Whether any non-blank content line has appeared after the header. The seal
+    // marker is only valid as the FIRST non-blank line after the header (blank
+    // lines between the header and `sealed` are permitted, matching the
+    // canonical `interface X\n\nsealed\n...` rendering).
+    let mut seen_body = false;
+    let mut extra_diags: Vec<Diagnostic> = Vec::new();
+    let mut offset: u32 = 0;
+    for line in src.split_inclusive('\n') {
+        let line_start = offset;
+        offset += line.len() as u32;
+        let trimmed = line.trim_start();
+        if !header_done && trimmed.starts_with("interface") {
+            let indent_len = line.len() - trimmed.len();
+            rewritten.push_str(&line[..indent_len]);
+            // `module` + 3 spaces == same width as `interface` (guarded above).
+            rewritten.push_str("module   ");
+            rewritten.push_str(&trimmed["interface".len()..]);
+            header_done = true;
+            continue;
+        }
+        let no_nl = trimmed.trim_end();
+        if no_nl == "sealed" {
+            if header_done && !seen_body {
+                // The seal marker in its only legal position.
+                sealed = true;
+                seen_body = true; // it occupies the seal slot
+                for ch in line.chars() {
+                    rewritten.push(if ch == '\n' { '\n' } else { ' ' });
+                }
+                continue;
+            }
+            // A `sealed` line anywhere else (before the header, or after real
+            // content) is a parse error, not a seal marker.
+            let content_len = trimmed.trim_end().len() as u32;
+            let seal_start = line_start + (line.len() - trimmed.len()) as u32;
+            extra_diags.push(Diagnostic::new(
+                ErrCode::Parse,
+                Span::new(file, seal_start, seal_start + content_len),
+                "`sealed` marker must be the first line after the interface header",
+            ));
+            // Blank the offending line so the parser does not also stumble over a
+            // stray `sealed` identifier (avoids a confusing second diagnostic).
+            for ch in line.chars() {
+                rewritten.push(if ch == '\n' { '\n' } else { ' ' });
+            }
+            continue;
+        }
+        if !no_nl.is_empty() {
+            seen_body = true;
+        }
+        rewritten.push_str(line);
+    }
+    let (tokens, mut diags) = crate::lex(file, &rewritten, interner);
+    diags.extend(extra_diags);
+    let mut p = Parser::new(tokens, interner, &rewritten, file);
+    p.set_interface_mode(true);
+    let root = p.parse_file();
+    diags.append(&mut p.diags);
+    (
+        ParseResult {
+            root,
+            ast: p.ast,
+            diags,
+        },
+        sealed,
+    )
 }
 
 /// Internal: a block item is either a statement or the trailing value.

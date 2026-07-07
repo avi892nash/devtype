@@ -24,5 +24,5 @@ pub mod token;
 
 pub use ast::{Ast, DeclId, ExprId, File, PatId, TypeId};
 pub use lexer::lex;
-pub use parser::{parse_file, ParseResult, Parser};
+pub use parser::{parse_file, parse_interface, ParseResult, Parser};
 pub use token::{Token, TokenFlags, TokenKind};

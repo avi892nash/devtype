@@ -1,0 +1,8 @@
+module Std.Import
+
+// Minimal M3 stub — signatures only. Replaced in M4.
+
+export enum ImportError {
+  export Fetch(JsError),
+  export Timeout,
+}

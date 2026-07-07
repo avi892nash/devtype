@@ -1,0 +1,8 @@
+module Std.Meta
+
+// Minimal M3 stub — signatures only (foreign let = bodyless source). Replaced in M4.
+
+export enum ModuleEnv { export Browser, export Node }
+export type ModuleMeta = { export url: String, export env: ModuleEnv }
+
+export foreign let meta: ModuleMeta

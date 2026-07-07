@@ -6,3 +6,8 @@ license.workspace = true
 
 [dependencies]
 flint_base = { workspace = true }
+flint_syntax = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }

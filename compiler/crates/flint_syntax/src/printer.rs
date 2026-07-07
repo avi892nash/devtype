@@ -92,6 +92,112 @@ impl<'a> Printer<'a> {
         self.out
     }
 
+    // ---- public composition API (for the `.fli` deriver in flint_types) --
+    //
+    // The interface-file printer (M3) reuses this engine to render single
+    // signatures with bodies erased. These thin wrappers expose the private
+    // building blocks it needs without duplicating any formatting logic.
+
+    /// Append a raw string to the output.
+    pub fn write_str(&mut self, s: &str) {
+        self.push(s);
+    }
+
+    /// Append a resolved interned symbol.
+    pub fn write_sym(&mut self, s: Symbol) {
+        let t = self.sym(s);
+        self.push(&t);
+    }
+
+    /// Write a method/function name (`Ident` or the reserved `pure`).
+    pub fn write_method_name(&mut self, name: MethodName) {
+        self.method_name(name);
+    }
+
+    /// Write a generics clause `<A, B: Bound>` (empty clause prints nothing).
+    pub fn write_generics_pub(&mut self, generics: &[GenericParam]) {
+        self.write_generics(generics);
+    }
+
+    /// Write a trait-head generics clause (with constructor holes).
+    pub fn write_trait_generics_pub(&mut self, generics: &[TraitGenericParam]) {
+        self.write_trait_generics(generics);
+    }
+
+    /// Write a parameter list `(a: T, b: U)`.
+    pub fn write_params_pub(&mut self, params: &[Param]) {
+        self.write_params(params);
+    }
+
+    /// Write an impl target `Head<Arg, _>`.
+    pub fn write_impl_target_pub(&mut self, target: &ImplTarget) {
+        self.write_impl_target(target);
+    }
+
+    /// Write a whole `import` line in canonical form.
+    pub fn write_import_pub(&mut self, imp: &Import) {
+        self.write_import(imp);
+    }
+
+    /// Write the exported *surface* of an enum body: only variants marked
+    /// individually `export`, with the abstract ones omitted. Prints the
+    /// `{ .. }` block. Used by the `.fli` deriver.
+    pub fn write_enum_surface(&mut self, variants: &[Variant]) {
+        self.push(" {");
+        self.depth += 1;
+        for v in variants.iter().filter(|v| v.exported) {
+            self.newline();
+            self.write_variant(v);
+            self.push(",");
+        }
+        self.depth -= 1;
+        self.newline();
+        self.push("}");
+    }
+
+    /// Write the exported *surface* of a record type: only fields marked
+    /// individually `export` (the interface hides the rest, spec §a). `body`
+    /// must be a [`TypeKind::Record`]; returns `false` (writing nothing) if it
+    /// has no exported field, letting the caller emit the abstract form.
+    pub fn write_record_surface(&mut self, body: TypeId) -> bool {
+        let TypeKind::Record { fields, row_tail } = &self.ast.type_(body).kind else {
+            return false;
+        };
+        let fields: Vec<RecordTypeField> = fields.iter().filter(|f| f.exported).cloned().collect();
+        let row_tail = *row_tail;
+        if fields.is_empty() {
+            return false;
+        }
+        self.push("{ ");
+        for (i, f) in fields.iter().enumerate() {
+            if i > 0 {
+                self.push(", ");
+            }
+            self.push("export ");
+            let n = self.sym(f.name);
+            self.push(&n);
+            self.push(": ");
+            self.write_type(f.ty);
+        }
+        if let Some(r) = row_tail {
+            self.push(" | ");
+            let t = self.sym(r);
+            self.push(&t);
+        }
+        self.push(" }");
+        true
+    }
+
+    /// Emit a newline followed by `n` levels of indentation, independent of the
+    /// printer's own depth counter. Lets the `.fli` deriver control block
+    /// indentation for signatures it assembles itself.
+    pub fn write_newline_indent(&mut self, n: usize) {
+        self.out.push('\n');
+        for _ in 0..n {
+            self.out.push_str(INDENT);
+        }
+    }
+
     // ---- low-level output helpers ------------------------------------
 
     fn sym(&self, s: Symbol) -> std::sync::Arc<str> {

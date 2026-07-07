@@ -1,0 +1,6 @@
+module Std.Array
+
+// Minimal M3 stub — signatures only (foreign = bodyless source). Replaced in M4.
+
+export foreign function first<T>(xs: Array<T>) -> Option<T>
+export foreign function fold<A, B>(xs: Array<A>, init: B, f: (B, A) -> B) -> B

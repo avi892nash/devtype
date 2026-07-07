@@ -1,0 +1,9 @@
+module Std.Ref
+
+// Minimal M3 stub — signatures only (foreign = bodyless source). Replaced in M4.
+
+export foreign type Ref<T>
+
+export foreign function new<T>(value: T) -> Effect<Ref<T>>
+export foreign function read<T>(r: Ref<T>) -> Effect<T>
+export foreign function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>

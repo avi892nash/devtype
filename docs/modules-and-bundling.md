@@ -133,7 +133,9 @@ The rules, and why each invariant survives:
   declares — including private members and the file's imports (imports appear
   only at file top). The enclosing module reaches a block's `export` members by
   qualified access (`Types.Waypoint`, `Internal.normalize`). An exported signature
-  in an exported block may not mention a file-private type (`E-PRIVATE-LEAK`).
+  — in *any* module, block or file-primary — may not mention a type that is not
+  itself reachable by the signature's importers (`E-PRIVATE-LEAK`): every type a
+  `.fli` names must be importable, so interfaces stay self-contained.
 - **Visibility: file-private by default.** A plain block cannot be imported
   from any other file — it is internal organization, and *cannot* be
   import-leaked. `export module` opts into the world (still subject to a

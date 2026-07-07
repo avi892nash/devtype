@@ -17,19 +17,9 @@ Import      [NL,SOL]
 Upper      App
 Dot       
 Upper      Editor
-Dot       
-Upper      Api
 LParen    
 Upper      Doc
 RParen    
-Import      [NL,SOL]
-Upper      App
-Dot       
-Upper      Editor
-Dot       
-Upper      Api
-As        
-Upper      Editor
 Import      [NL,SOL]
 Upper      Std
 Dot       
@@ -67,8 +57,6 @@ LParen
 Upper      App
 Dot       
 Upper      Editor
-Dot       
-Upper      Mount
 RParen    
 Question  
 Ident      m  [NL,SOL]
@@ -111,8 +99,6 @@ LParen
 Upper      App
 Dot       
 Upper      Editor
-Dot       
-Upper      Mount
 RParen    
 Question  
 Ident      m  [NL,SOL]

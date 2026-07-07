@@ -1,9 +1,34 @@
-//! `flint_check` — the Flint type checker and coherence/effect analyses.
+//! `flint_check` — the Flint resolver (M3) and, later, the type checker.
 //!
-//! Future role: name resolution, type inference, effect/purity checking
-//! (`E-THROWS-CTX`, `E-QMARK-CTX`, ...), coherence (`E-COHERENCE-DUP`),
-//! derivation (`E-DERIVE-*`), and initialization-cycle detection
-//! (`E-INIT-CYCLE`). Depends on [`flint_base`], `flint_syntax`, and
-//! `flint_types`. Not yet implemented.
+//! ## M3 — module graph, name resolution, sealing, `.fli` derivation
+//!
+//! - [`config`] — `flint.json` loading (aliases, sealed, entries; unknown keys
+//!   warn). Config lives here because the resolver is its primary consumer.
+//! - [`graph`] — module discovery (scan alias roots, index by declared header
+//!   path, register `module` blocks; `E-MOD-DUP`) and the module graph.
+//! - [`resolve`] — [`DefId`]-based two-pass name resolution, sealing
+//!   (`E-SEALED-IMPORT`), private-leak (`E-PRIVATE-LEAK`), value-init cycles
+//!   (`E-INIT-CYCLE`), and import cycles (reported in the `E-PARSE` family, as
+//!   the spec assigns no dedicated code to *import*-level cycles — `E-INIT-CYCLE`
+//!   is reserved for *value* cycles, §j).
+//! - [`prelude`] — the built-in type name set (M3 stand-in; M4 replaces it).
+//! - [`api`] — the [`api::analyze`] convenience entry point tying it together.
+//!
+//! ## Future role
+//!
+//! Type inference, effect/purity checking, coherence, and derivation build on
+//! the [`resolve::DefId`] seam. Depends on [`flint_base`], `flint_syntax`, and
+//! `flint_types`.
 
 #![forbid(unsafe_code)]
+
+pub mod api;
+pub mod config;
+pub mod graph;
+pub mod prelude;
+pub mod resolve;
+
+pub use api::{analyze, Analysis};
+pub use config::{Config, ConfigError, ConfigWarning};
+pub use graph::{Module, ModuleGraph, ModuleId};
+pub use resolve::{DefId, DefInfo, DefKind, Res, Resolved};

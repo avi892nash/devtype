@@ -1,0 +1,111 @@
+---
+source: crates/flint_check/tests/interfaces.rs
+expression: combined
+---
+========== App.Boot ==========
+interface App.Boot
+
+export function baseUrl() -> String
+export function configuredTitle() -> String
+
+========== App.Config ==========
+interface App.Config
+
+export type AppConfig = { export title: String, export maxItems: Int }
+
+========== App.Editor ==========
+interface App.Editor
+
+sealed
+
+export { type Doc } from App.Editor.Api
+export { mount, toolbar } from App.Editor.Mount
+
+========== App.Editor.Api ==========
+interface App.Editor.Api
+
+export type Doc = { export id: Int, export body: String }
+
+========== App.Editor.Mount ==========
+interface App.Editor.Mount
+
+import App.Editor.Api (Doc)
+
+export function mount(root: Dom, doc: Doc) -> Effect<Unit>
+export function toolbar(root: Dom) -> Effect<Unit>
+
+========== App.Geo ==========
+interface App.Geo
+
+export type Coords
+export type GeoWatch
+export async function currentPosition(timeoutMs: Int) -> Coords throws JsError
+export function watchPosition(onFix: (Coords) -> Effect<Unit>) -> Effect<GeoWatch>
+export function clearWatch(w: GeoWatch) -> Effect<Unit>
+export let lastKnown: Effect<Option<Coords>>
+export function distanceMeters(a: Coords, b: Coords) -> Number
+export async function locate() -> Coords throws JsError
+
+========== App.Main ==========
+interface App.Main
+
+import App.Editor (Doc)
+import Std.Import (ImportError)
+
+export async function openEditor(root: Dom, doc: Doc) -> Result<Unit, ImportError>
+export async function showToolbar(root: Dom) -> Result<Unit, ImportError>
+export function main() -> Effect<Unit>
+
+========== App.Ui ==========
+interface App.Ui
+
+export function renderHome() -> Effect<Unit>
+
+========== Std.Array ==========
+interface Std.Array
+
+export function first<T>(xs: Array<T>) -> Option<T>
+export function fold<A, B>(xs: Array<A>, init: B, f: ((B, A)) -> B) -> B
+
+========== Std.Except ==========
+interface Std.Except
+
+export type Except<T> = Result<T, JsError>
+
+========== Std.Import ==========
+interface Std.Import
+
+export enum ImportError {
+  export Fetch(JsError),
+  export Timeout,
+}
+
+========== Std.Meta ==========
+interface Std.Meta
+
+export enum ModuleEnv {
+  export Browser,
+  export Node,
+}
+export type ModuleMeta = { export url: String, export env: ModuleEnv }
+export let meta: ModuleMeta
+
+========== Std.Ref ==========
+interface Std.Ref
+
+export type Ref<T>
+export function new<T>(value: T) -> Effect<Ref<T>>
+export function read<T>(r: Ref<T>) -> Effect<T>
+export function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>
+
+========== Std.String ==========
+interface Std.String
+
+export function isEmpty(s: String) -> Bool
+export function concat(a: String, b: String) -> String
+
+========== Std.Unknown ==========
+interface Std.Unknown
+
+export type Unknown
+export type DecodeError = { export message: String }

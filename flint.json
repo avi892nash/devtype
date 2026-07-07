@@ -14,7 +14,7 @@
     "groups": {
       "editor": {
         "modules": [
-          "App.Editor.Mount"
+          "App.Editor"
         ],
         "prefetch": true
       }

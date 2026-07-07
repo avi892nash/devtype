@@ -1,0 +1,6 @@
+module Std.Except
+
+// Minimal M3 stub — signatures only. Replaced in M4.
+// Except<T> = Result<T, JsError> — the shape `try` discharges to.
+
+export type Except<T> = Result<T, JsError>

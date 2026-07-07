@@ -21,13 +21,17 @@
 //! std + examples corpus check with zero diagnostics while still catching real
 //! mismatches against known signatures.
 //!
-//! ## M5-deferred constructs
+//! ## Effects (M5)
 //!
 //! `do`/`?`/`!`/`try`/`await`/`pure`/`match`-exhaustiveness and the effect
-//! `for`-spine are typed permissively behind `defer_effects` (default true):
-//! the operand is checked (so ill-typed operands still diagnose), the result is
-//! a fresh variable unified with the expected type, and the site is tagged in
-//! the HIR as a [`crate::hir::DeferredSite`] so M5 can find every one.
+//! `for`-spine are checked for real here (`docs/monads-and-effects.md`): the
+//! declaration's `async`/`throws` color threads through the call paths; each
+//! `?` targets the innermost propagation boundary on the [`Boundary`] stack per
+//! the C1–C9 table; `do` blocks are classified against the four compiler-known
+//! monads (else the `(Monad, head)` instance) and their spine typed; and every
+//! site's real resolution (do-kind, `?`-target, try-shape, await run-position)
+//! is recorded in the HIR for M7 codegen. `match` exhaustiveness + usefulness
+//! use Maranget's algorithm.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -186,8 +190,56 @@ pub(crate) struct BodyChecker<'a, 'b> {
     /// error (the enclosing call is permissive/unresolved, so no expected type
     /// is available and none is required).
     lenient: bool,
+    /// The declaration's declared `async` color (`docs/monads-and-effects.md`
+    /// §5). Governs `await` legality and async-call typing.
+    is_async: bool,
+    /// The declaration's declared `throws E` color, if any (§3.4). Governs
+    /// direct-call coloring and the `?` rule C9.
+    throws: Option<Ty>,
+    /// The `?`-propagation boundary stack (§6): the declaration body, each
+    /// `do` block, and each lambda are hard barriers, innermost last.
+    boundaries: Vec<Boundary>,
+    /// Depth of enclosing `try` operands: while > 0 a directly-discharged
+    /// `throws` call is legal (its color is being fenced), not `E-THROWS-CTX`.
+    in_try: u32,
+    /// The `(is_async, throws)` effect of every resolved call site, so `await` /
+    /// `try` can read the callee's color off the operand call node.
+    call_effects: HashMap<ExprId, (bool, Option<Ty>)>,
     diags: Vec<Diagnostic>,
     tables: HirTables,
+}
+
+/// One `?`-propagation boundary on the stack (`docs/monads-and-effects.md` §6).
+/// `?` targets the innermost boundary and never falls through it.
+#[derive(Clone)]
+enum Boundary {
+    /// The enclosing declaration body — classified by `self.ret` / `is_async`
+    /// / `throws` (contexts C1/C2/C3/C9).
+    Function,
+    /// An enclosing `do` block over the given monad (contexts C4–C7).
+    Do(MonadShape),
+    /// An enclosing lambda whose checked return type is `ret` (context C8).
+    Lambda(Ty),
+}
+
+/// The recognized monad of a `do` block, for `?` classification and spine
+/// typing.
+#[derive(Clone)]
+enum MonadShape {
+    /// `Option<_>`.
+    Option,
+    /// `Result<_, E>` (the fixed error type).
+    Result(Ty),
+    /// `Effect<_>`.
+    Effect,
+    /// `Promise<_>`.
+    Promise,
+    /// A user monad (dictionary path, carrying its head ctor) — `?` is
+    /// `E-QMARK-CTX`.
+    Dict(DefId),
+    /// An unrecognized / ambiguous monad (already diagnosed) — the spine is
+    /// typed permissively.
+    Unknown,
 }
 
 impl<'a, 'b> BodyChecker<'a, 'b> {
@@ -203,6 +255,8 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         generics: &[GenericInfo],
         ret: &Ty,
         body: ExprId,
+        is_async: bool,
+        throws: Option<Ty>,
     ) -> BodyResult {
         let seed = seed_of(params, generics, ret);
         let mut ck = BodyChecker {
@@ -219,6 +273,11 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             rigid: generics.iter().map(|g| g.var).collect(),
             generic_env: generics.iter().map(|g| (g.name, g.var)).collect(),
             lenient: false,
+            is_async,
+            throws,
+            boundaries: vec![Boundary::Function],
+            in_try: 0,
+            call_effects: HashMap::new(),
             diags: Vec::new(),
             tables: HirTables::default(),
         };
@@ -444,8 +503,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.record_ty(e, expected.clone());
             }
             ExprKind::Pure(inner) => {
-                self.defer(e, DeferKind::Pure);
-                self.infer(ast, inner);
+                self.check_pure(ast, e, inner, Some(expected), span);
                 self.record_ty(e, expected.clone());
             }
             ExprKind::Array(elems) => {
@@ -535,8 +593,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 r
             }
             ExprKind::Pure(inner) => {
-                self.defer(e, DeferKind::Pure);
-                self.infer(ast, inner);
+                self.check_pure(ast, e, inner, None, span);
                 self.fresh()
             }
             ExprKind::Lambda { params, body } => {
@@ -544,23 +601,21 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
             ExprKind::Try(inner) => {
                 self.defer(e, DeferKind::Try);
-                self.infer(ast, inner);
-                self.fresh()
+                let ot = self.infer(ast, inner);
+                self.qmark_target(e, &ot, span)
             }
             ExprKind::Unwrap(inner) => {
                 self.defer(e, DeferKind::Unwrap);
-                self.infer(ast, inner);
-                self.fresh()
+                let ot = self.infer(ast, inner);
+                self.unwrap_bang(&ot, span)
             }
             ExprKind::TryExpr(inner) => {
                 self.defer(e, DeferKind::TryExpr);
-                self.infer(ast, inner);
-                self.fresh()
+                self.infer_tryexpr(ast, e, inner, span)
             }
             ExprKind::Await(inner) => {
                 self.defer(e, DeferKind::Await);
-                self.infer(ast, inner);
-                self.fresh()
+                self.infer_await(ast, e, inner, span)
             }
             ExprKind::DynImport(path) => self.infer_dyn_import(&path),
             ExprKind::Error => Ty::Error,
@@ -607,7 +662,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             Some(d) => match self.cx.sigs.get(&d).cloned() {
                 Some(Signature::Fn(sig)) | Some(Signature::Ctor(sig)) => {
                     self.tables.resolutions.insert(e, Resolution::Direct(d));
-                    self.instantiate_fn_ty(e, &sig)
+                    self.instantiate_fn_value(e, &sig)
                 }
                 Some(Signature::Let(t)) => {
                     self.tables.resolutions.insert(e, Resolution::Direct(d));
@@ -731,6 +786,29 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     fn instantiate_fn_ty(&mut self, site: ExprId, sig: &FnSig) -> Ty {
         let (fn_ty, _obl) = self.instantiate_fn(site, sig);
         fn_ty
+    }
+
+    /// The type of a function referenced as a first-class *value* (stored,
+    /// passed, returned). Per `docs/monads-and-effects.md` §5, an `async`
+    /// function's value type folds the `async` calling-convention bit into the
+    /// return type — its value is uniformly `(A) -> Promise<T>` — so a
+    /// stored/passed async function stays `Promise`-typed when later applied
+    /// through a value-position call. The `throws` color of an async function
+    /// is carried by that `Promise` (discharged at `try await`), so it is
+    /// cleared from the value's `Fn` type to keep an indirect call from being
+    /// spuriously flagged `E-THROWS-CTX` at the call site.
+    fn instantiate_fn_value(&mut self, site: ExprId, sig: &FnSig) -> Ty {
+        let ty = self.instantiate_fn_ty(site, sig);
+        if sig.is_async {
+            if let Ty::Fn { params, ret, .. } = ty {
+                return Ty::Fn {
+                    params,
+                    ret: Box::new(self.make_promise(*ret)),
+                    throws: None,
+                };
+            }
+        }
+        ty
     }
 
     fn instantiate_fn(&mut self, site: ExprId, sig: &FnSig) -> (Ty, Vec<(TyVarId, Vec<DefId>)>) {
@@ -1086,16 +1164,16 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         args: &[ExprId],
         span: Span,
     ) -> Ty {
-        let (res, fn_ty, obl) = match self.cx.sigs.get(&d).cloned() {
+        let (res, fn_ty, obl, is_async) = match self.cx.sigs.get(&d).cloned() {
             Some(Signature::Fn(sig)) => {
                 let (t, o) = self.instantiate_fn(site, &sig);
-                (Resolution::Direct(d), t, o)
+                (Resolution::Direct(d), t, o, sig.is_async)
             }
             Some(Signature::Ctor(sig)) => {
                 let (t, o) = self.instantiate_fn(site, &sig);
-                (Resolution::Ctor(d), t, o)
+                (Resolution::Ctor(d), t, o, false)
             }
-            Some(Signature::Let(t)) => (Resolution::Direct(d), t, Vec::new()),
+            Some(Signature::Let(t)) => (Resolution::Direct(d), t, Vec::new(), false),
             _ => {
                 self.infer_lenient(ast, args);
                 self.tables.resolutions.insert(site, Resolution::Unknown);
@@ -1104,9 +1182,71 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         };
         self.tables.resolutions.insert(callee, res.clone());
         self.tables.resolutions.insert(site, res);
-        let ret = self.apply_fn(&fn_ty, args, ast, span);
+        let throws = match &fn_ty {
+            Ty::Fn { throws, .. } => throws.as_deref().cloned(),
+            _ => None,
+        };
+        let ret = self.apply_fn_impl(&fn_ty, args, ast, span, false);
+        self.finish_call(site, is_async, throws, span);
         self.discharge_obligations(site, &obl, span);
-        ret
+        // §5: a call of an async function types as its `Promise`-wrapped value;
+        // run positions (`await`, do-bind over Promise) unwrap it.
+        if is_async {
+            self.make_promise(ret)
+        } else {
+            ret
+        }
+    }
+
+    /// Record a resolved call's `(async, throws)` effect and apply the `throws`
+    /// coloring rule (`docs/monads-and-effects.md` §3.4). A synchronous `throws`
+    /// call outside a matching color and outside a `try` fence is `E-THROWS-CTX`.
+    fn finish_call(&mut self, site: ExprId, is_async: bool, throws: Option<Ty>, span: Span) {
+        let throws_z = throws.map(|t| self.zonk(&t));
+        self.call_effects.insert(site, (is_async, throws_z.clone()));
+        // Async `throws` colors are carried by the Promise and discharged at
+        // `await` / `try await`; only synchronous `throws` colors the call here.
+        if !is_async {
+            self.check_call_color(&throws_z, span);
+        }
+    }
+
+    /// The synchronous `throws` coloring check (`docs/monads-and-effects.md`
+    /// §3.4): a direct call of a `throws E'` callee is legal iff the caller is
+    /// `throws E` with `E == E'` (after alias expansion), or the call is fenced
+    /// by an enclosing `try`.
+    fn check_call_color(&mut self, throws: &Option<Ty>, span: Span) {
+        let Some(callee_e) = throws else {
+            return;
+        };
+        // A bare-variable throws type is a still-unresolved generic effect;
+        // stay permissive rather than guess.
+        if matches!(self.zexp(callee_e), Ty::Var(_) | Ty::Error) {
+            return;
+        }
+        if self.in_try > 0 {
+            return;
+        }
+        match self.throws.clone() {
+            Some(caller_e) if self.err_eq(&caller_e, callee_e) => {}
+            Some(caller_e) => self.emit(
+                ErrCode::ThrowsCtx,
+                span,
+                format!(
+                    "this call throws `{}`, but the enclosing function is colored `throws {}`; the error types must match (convert with `.mapErr` inside a `try`)",
+                    self.print(callee_e),
+                    self.print(&caller_e)
+                ),
+            ),
+            None => self.emit(
+                ErrCode::ThrowsCtx,
+                span,
+                format!(
+                    "this call throws `{}`, but the enclosing function is not `throws`-colored; discharge it by wrapping the call in `try`",
+                    self.print(callee_e)
+                ),
+            ),
+        }
     }
 
     /// Apply an ordinary callee expression to positional args. A callee that
@@ -1141,9 +1281,28 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     /// Apply a function type to argument expressions, checking arity and each
     /// argument against the corresponding parameter type.
     fn apply_fn(&mut self, f: &Ty, args: &[ExprId], ast: &Ast, span: Span) -> Ty {
+        self.apply_fn_impl(f, args, ast, span, true)
+    }
+
+    /// Apply a function *value* to arguments. `color` governs whether the
+    /// callee's `throws` effect is enforced here (`docs/monads-and-effects.md`
+    /// §3.4): a call through a first-class function value (stored / passed /
+    /// returned — `let g = thrower; g()`) must enforce the color identically to
+    /// a direct call, so an indirect call cannot launder a `throws` color. The
+    /// resolved-signature paths ([`Self::apply_direct`]) pass `color = false`
+    /// because they apply the color via [`Self::finish_call`] (which also knows
+    /// the `async` bit — an async `throws` color is carried by the `Promise`,
+    /// not discharged at the call site). An async function used first-class is
+    /// already `Promise`-typed at the reference (§5, [`Self::instantiate_fn_value`]),
+    /// so its value type carries `throws = None` and this check stays quiet.
+    fn apply_fn_impl(&mut self, f: &Ty, args: &[ExprId], ast: &Ast, span: Span, color: bool) -> Ty {
         let fz = self.zonk(f);
         match fz {
-            Ty::Fn { params, ret, .. } => {
+            Ty::Fn {
+                params,
+                ret,
+                throws,
+            } => {
                 let params = normalize_params(params);
                 if params.len() != args.len() {
                     self.emit(
@@ -1162,6 +1321,10 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 }
                 for (a, p) in args.iter().zip(params.iter()) {
                     self.check(ast, *a, p);
+                }
+                if color {
+                    let throws_z = throws.map(|t| self.zonk(&t));
+                    self.check_call_color(&throws_z, span);
                 }
                 *ret
             }
@@ -1229,15 +1392,30 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.tables.resolutions.insert(field_node, res.clone());
                 self.tables.resolutions.insert(site, res);
                 let (fn_ty, obl) = self.instantiate_fn(site, &c.sig);
+                let throws = match &fn_ty {
+                    Ty::Fn { throws, .. } => throws.as_deref().cloned(),
+                    _ => None,
+                };
                 let ret = self.apply_fn_receiver(&fn_ty, base, &base_ty, args, ast, span);
+                self.finish_call(site, c.sig.is_async, throws, span);
                 self.discharge_obligations(site, &obl, span);
-                ret
+                if c.sig.is_async {
+                    self.make_promise(ret)
+                } else {
+                    ret
+                }
             }
             0 => {
-                // No candidate. Only a *known concrete* receiver with no field is
-                // a hard error; otherwise stay permissive.
+                // No candidate. A *record* receiver missing the named field, or
+                // a *scalar* receiver (`Int`, `String`, …), is a hard error; on
+                // enums / foreign / opaque nominal types (`Json`, `Module<P>`, …)
+                // UFCS methods are a foreign/prelude convention with no Flint
+                // signature, so stay permissive.
                 self.infer_lenient(ast, args);
-                if self.is_concrete_head(&bz) && !self.has_any_field(&bz, name) {
+                let scalar_recv = matches!(&bz, Ty::Ctor { head, .. } if self.cx.is_scalar(*head));
+                if (self.record_fields(&bz).is_some() || scalar_recv)
+                    && !self.has_any_field(&bz, name)
+                {
                     self.emit(
                         ErrCode::UnknownField,
                         span,
@@ -1404,10 +1582,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         (false, None, None)
     }
 
-    fn is_concrete_head(&self, t: &Ty) -> bool {
-        matches!(t, Ty::Ctor { .. })
-    }
-
     fn record_field_fn(&self, bz: &Ty, name: Symbol) -> Option<(Ty, bool)> {
         let fields = self.record_fields(bz)?;
         for (fname, fty, _vis) in fields {
@@ -1545,6 +1719,9 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             self.check(ast, arm.body, &result);
             self.pop_scope();
         }
+        // Exhaustiveness + usefulness (Maranget), over the zonked scrutinee type.
+        let sty = self.zexp(&st);
+        self.check_match_coverage(ast, arms, &sty, ast.expr(scrutinee).span);
     }
 
     fn check_block(&mut self, ast: &Ast, b: &Block, expected: Option<&Ty>) -> Ty {
@@ -1630,14 +1807,72 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         expected: &Ty,
     ) {
         self.defer(e, DeferKind::Do);
+        let span = ast.expr(e).span;
+        // Recognize the block's monad bidirectionally from the expected type:
+        // follow alias→ctor chains to the monad head (`Except` -> `Result`), but
+        // keep a user monad's nominal head.
+        let (shape, mty) = match self.do_head(expected) {
+            Some((head, args)) if !args.is_empty() => {
+                let mty = Ty::ctor(head, args.clone());
+                match self.recognize_monad(head, &args) {
+                    Some((dokind, shape)) => {
+                        self.tables.do_kinds.insert(e, dokind);
+                        (shape, mty)
+                    }
+                    None => {
+                        self.emit(
+                            ErrCode::NoMonad,
+                            span,
+                            format!(
+                                "no `Monad` instance for `{}` — `do` requires one",
+                                self.print(&mty)
+                            ),
+                        );
+                        (MonadShape::Unknown, mty)
+                    }
+                }
+            }
+            _ => {
+                let z = self.zonk(expected);
+                if matches!(z, Ty::Var(_) | Ty::Error) {
+                    self.emit(
+                        ErrCode::DoAmbig,
+                        span,
+                        "cannot determine the monad of this `do` block; annotate its type"
+                            .to_string(),
+                    );
+                } else {
+                    self.emit(
+                        ErrCode::NoMonad,
+                        span,
+                        format!(
+                            "no `Monad` instance for `{}` — `do` requires one",
+                            self.print(&z)
+                        ),
+                    );
+                }
+                // Permissive fallback: no wrapping constraints.
+                (MonadShape::Unknown, z)
+            }
+        };
+        let exp = mty;
+        self.boundaries.push(Boundary::Do(shape.clone()));
         self.push_scope();
         for s in stmts {
             match s {
                 DoStmt::Bind { pat, value, .. } => {
-                    // M5 owns the monadic unwrap; bind the pattern to a fresh var.
-                    self.infer(ast, *value);
-                    let v = self.fresh();
-                    self.bind_pattern(ast, *pat, &v);
+                    // `let p <- e`: e checks against `M<A>` (A fresh); p types as A.
+                    let a = self.fresh();
+                    match &shape {
+                        MonadShape::Unknown => {
+                            self.infer(ast, *value);
+                        }
+                        _ => {
+                            let mv = self.wrap_monad(&shape, a.clone());
+                            self.check(ast, *value, &mv);
+                        }
+                    }
+                    self.bind_pattern(ast, *pat, &a);
                 }
                 DoStmt::Let { pat, value, .. } => {
                     let vt = self.infer(ast, *value);
@@ -1646,23 +1881,591 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 DoStmt::For {
                     pat, iter, body, ..
                 } => {
-                    self.infer(ast, *iter);
-                    let elem = self.fresh();
-                    self.push_scope();
-                    self.bind_pattern(ast, *pat, &elem);
-                    let _ = self.check_block(ast, body, None);
-                    self.pop_scope();
+                    self.check_do_for(ast, &shape, *pat, *iter, body, span);
                 }
                 DoStmt::Expr(ex) => {
-                    self.infer(ast, *ex);
+                    match &shape {
+                        MonadShape::Unknown => {
+                            self.infer(ast, *ex);
+                        }
+                        _ => {
+                            // A spine expression statement sequences an `M<Unit>`.
+                            let unit = self.cx.prim("Unit");
+                            let munit = self.wrap_monad(&shape, unit);
+                            self.check(ast, *ex, &munit);
+                        }
+                    }
                 }
             }
         }
-        // The trailing expression's value is the block's result; typed
-        // permissively (M5 relates it to the block's monad).
-        self.infer(ast, trailing);
+        // The trailing expression is the block's result: it checks against the
+        // whole `M<T>` (with `pure(x)` elaborating via the monad's `pure`).
+        match &shape {
+            MonadShape::Unknown => {
+                self.infer(ast, trailing);
+            }
+            _ => self.check(ast, trailing, &exp),
+        }
         self.pop_scope();
-        let _ = expected;
+        self.boundaries.pop();
+    }
+
+    /// A `for` spine statement in a `do` block — legal only over `Effect`
+    /// (`docs/monads-and-effects.md` §3.2, grammar `DoStmt`). Its body is
+    /// `Effect<Unit>`.
+    fn check_do_for(
+        &mut self,
+        ast: &Ast,
+        shape: &MonadShape,
+        pat: PatId,
+        iter: ExprId,
+        body: &Block,
+        span: Span,
+    ) {
+        self.defer(iter, DeferKind::ForSpine);
+        // Legal only over `Effect`; an already-diagnosed ambiguous do stays
+        // permissive.
+        if !matches!(shape, MonadShape::Effect | MonadShape::Unknown) {
+            self.emit(
+                ErrCode::TypeMismatch,
+                span,
+                "a `for` spine statement is only allowed in a `do` block over `Effect`".to_string(),
+            );
+        }
+        let it = self.infer(ast, iter);
+        let elem = self.fresh();
+        let arr = self.array_of(elem.clone());
+        match self.zonk(&it) {
+            Ty::Ctor { head, .. } if self.cx.prim_head("Array") == Some(head) => {
+                self.unify(&it, &arr, ast.expr(iter).span);
+            }
+            Ty::Ctor { .. } | Ty::Tuple(_) | Ty::Record { .. } => self.emit(
+                ErrCode::TypeMismatch,
+                ast.expr(iter).span,
+                format!("`for` requires an `Array`, found `{}`", self.print(&it)),
+            ),
+            _ => {}
+        }
+        self.push_scope();
+        self.bind_pattern(ast, pat, &elem);
+        let effect_unit = self.make_effect(self.cx.prim("Unit"));
+        let _ = self.check_block(ast, body, Some(&effect_unit));
+        self.pop_scope();
+    }
+
+    // ================================================================
+    // Effects: coloring, `?`, `!`, `try`, `await`, `pure`, monads
+    // ================================================================
+
+    /// Zonk then fully expand type aliases (`Except<T>` -> `Result<T, JsError>`).
+    fn zexp(&self, t: &Ty) -> Ty {
+        self.cx.expand_aliases(&self.zonk(t))
+    }
+
+    /// The monad head of an expected `do`/`pure` type: zonk, then follow only
+    /// alias→constructor chains (`Except<T>` -> `Result<T, JsError>`), stopping
+    /// at a record-bodied alias so a user monad (`Writer<T> = { … }`) keeps its
+    /// nominal head (`docs/monads-and-effects.md` §1). Returns `(head, args)`.
+    fn do_head(&self, t: &Ty) -> Option<(DefId, Vec<Ty>)> {
+        let mut cur = self.zonk(t);
+        for _ in 0..64 {
+            let Ty::Ctor { head, args } = &cur else {
+                return None;
+            };
+            match self.cx.aliases.get(head) {
+                Some((params, body @ Ty::Ctor { .. })) => {
+                    let map: HashMap<TyVarId, Ty> =
+                        params.iter().copied().zip(args.iter().cloned()).collect();
+                    cur = subst_map(body, &map);
+                }
+                // Not an alias, or an alias to a non-constructor (record) body:
+                // this nominal head is the monad head.
+                _ => return Some((*head, args.clone())),
+            }
+        }
+        None
+    }
+
+    fn make_result(&self, t: Ty, e: Ty) -> Ty {
+        match self.cx.prim_head("Result") {
+            Some(d) => Ty::ctor(d, vec![t, e]),
+            None => Ty::Error,
+        }
+    }
+    fn make_option(&self, t: Ty) -> Ty {
+        match self.cx.prim_head("Option") {
+            Some(d) => Ty::ctor(d, vec![t]),
+            None => Ty::Error,
+        }
+    }
+    fn make_effect(&self, t: Ty) -> Ty {
+        match self.cx.prim_head("Effect") {
+            Some(d) => Ty::ctor(d, vec![t]),
+            None => Ty::Error,
+        }
+    }
+    fn make_promise(&self, t: Ty) -> Ty {
+        match self.cx.prim_head("Promise") {
+            Some(d) => Ty::ctor(d, vec![t]),
+            None => t,
+        }
+    }
+
+    /// Whether `t` is a concrete type that is definitely not awaitable (so
+    /// `await t` is a type error). `Promise<_>` is awaitable; an unresolved
+    /// variable, `Error`, or an opaque/foreign nominal (e.g. `Json`, a bare
+    /// enum whose runtime may be a thunk) stays permissive and returns `false`.
+    /// Only clearly-concrete scalars, tuples, and records are rejected.
+    fn is_concrete_nonawaitable(&self, t: &Ty) -> bool {
+        match self.zexp(t) {
+            Ty::Ctor { head, .. } if self.cx.prim_head("Promise") == Some(head) => false,
+            Ty::Ctor { head, .. } => self.cx.is_scalar(head),
+            Ty::Tuple(_) | Ty::Record { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Strip one `Promise<_>` layer, if present; else leave the type unchanged
+    /// (a call to an async function already returns its payload in run position,
+    /// and an unknown operand stays permissive).
+    fn unwrap_promise(&self, t: &Ty) -> Ty {
+        match self.zexp(t) {
+            Ty::Ctor { head, args }
+                if self.cx.prim_head("Promise") == Some(head) && args.len() == 1 =>
+            {
+                args[0].clone()
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// The `(T, E)` of a `Result<T, E>` operand (after alias expansion), if the
+    /// head is nominally `Result`.
+    fn as_result(&self, t: &Ty) -> Option<(Ty, Ty)> {
+        match self.zexp(t) {
+            Ty::Ctor { head, args }
+                if self.cx.prim_head("Result") == Some(head) && args.len() == 2 =>
+            {
+                Some((args[0].clone(), args[1].clone()))
+            }
+            _ => None,
+        }
+    }
+    /// The `T` of an `Option<T>` operand.
+    fn as_option(&self, t: &Ty) -> Option<Ty> {
+        match self.zexp(t) {
+            Ty::Ctor { head, args }
+                if self.cx.prim_head("Option") == Some(head) && args.len() == 1 =>
+            {
+                Some(args[0].clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Exact error-type equality for `?`/coloring (`docs/monads-and-effects.md`
+    /// §6: no implicit `From`). Permissive when either side is still an
+    /// unresolved variable (avoids false positives on generic effect types).
+    fn err_eq(&self, a: &Ty, b: &Ty) -> bool {
+        let a = self.zexp(a);
+        let b = self.zexp(b);
+        matches!(a, Ty::Var(_) | Ty::Error) || matches!(b, Ty::Var(_) | Ty::Error) || a == b
+    }
+
+    fn throws_matches(&self, e: &Ty) -> bool {
+        match &self.throws {
+            Some(ce) => self.err_eq(ce, e),
+            None => false,
+        }
+    }
+
+    /// The `(is_async, throws)` effect of a call operand (peeling `Paren`),
+    /// read from the effect recorded when the call resolved. `None` means the
+    /// operand is not a resolved call (unknown/permissive) — callers stay
+    /// permissive rather than diagnose.
+    fn effect_of_expr(&self, ast: &Ast, e: ExprId) -> Option<(bool, Option<Ty>)> {
+        match &ast.expr(e).kind {
+            ExprKind::Paren(i) => self.effect_of_expr(ast, *i),
+            _ => self.call_effects.get(&e).cloned(),
+        }
+    }
+
+    /// Recognize the monad of a `do` block from its expected head + args:
+    /// nominal identity against std `Option`/`Result`/`Effect`/`Promise`, else
+    /// a `(Monad, head)` instance lookup, else `None` (`E-NO-MONAD`).
+    fn recognize_monad(&self, head: DefId, args: &[Ty]) -> Option<(DoKind, MonadShape)> {
+        if self.cx.prim_head("Option") == Some(head) {
+            return Some((DoKind::OptionResult, MonadShape::Option));
+        }
+        if self.cx.prim_head("Result") == Some(head) {
+            let e = args.get(1).cloned().unwrap_or(Ty::Error);
+            return Some((DoKind::OptionResult, MonadShape::Result(e)));
+        }
+        if self.cx.prim_head("Effect") == Some(head) {
+            return Some((DoKind::Effect, MonadShape::Effect));
+        }
+        if self.cx.prim_head("Promise") == Some(head) {
+            return Some((DoKind::Promise, MonadShape::Promise));
+        }
+        let monad = self
+            .cx
+            .curated
+            .get(&self.cx.interner.intern("Monad"))
+            .copied()?;
+        if self.cx.instances.contains_key(&(monad, head)) {
+            return Some((
+                DoKind::Dict {
+                    trait_def: monad,
+                    head,
+                },
+                MonadShape::Dict(head),
+            ));
+        }
+        None
+    }
+
+    /// Build `M<inner>` for the do block's monad.
+    fn wrap_monad(&self, shape: &MonadShape, inner: Ty) -> Ty {
+        match shape {
+            MonadShape::Option => self.make_option(inner),
+            MonadShape::Result(e) => self.make_result(inner, e.clone()),
+            MonadShape::Effect => self.make_effect(inner),
+            MonadShape::Promise => self.make_promise(inner),
+            MonadShape::Dict(head) => Ty::ctor(*head, vec![inner]),
+            MonadShape::Unknown => Ty::Error,
+        }
+    }
+
+    /// `pure(e)`: inside a `do` block it is checked against the block's `M<T>`
+    /// (so `expected` is concrete); elsewhere the expected type's instance
+    /// decides (`E-PURE-AMBIG` if undeterminable).
+    fn check_pure(
+        &mut self,
+        ast: &Ast,
+        e: ExprId,
+        inner: ExprId,
+        expected: Option<&Ty>,
+        span: Span,
+    ) {
+        self.defer(e, DeferKind::Pure);
+        let payload = expected
+            .and_then(|t| self.do_head(t))
+            .and_then(|(head, args)| {
+                if !args.is_empty() && self.recognize_monad(head, &args).is_some() {
+                    Some(args[0].clone())
+                } else {
+                    None
+                }
+            });
+        match payload {
+            Some(p) => self.check(ast, inner, &p),
+            None => {
+                self.emit(
+                    ErrCode::PureAmbig,
+                    span,
+                    "cannot determine the monad of `pure`; give it an expected type (e.g. a `let` ascription)".to_string(),
+                );
+                self.infer(ast, inner);
+            }
+        }
+    }
+
+    fn record_qmark(&mut self, site: ExprId, target: QMarkTarget) {
+        self.tables.qmark_targets.insert(site, target);
+    }
+
+    /// Classify a `?` against the innermost propagation boundary (the C1–C9
+    /// table, `docs/monads-and-effects.md` §6). Boundaries never fall through.
+    fn qmark_target(&mut self, site: ExprId, ot: &Ty, span: Span) -> Ty {
+        let op = self.zexp(ot);
+        let boundary = self
+            .boundaries
+            .last()
+            .cloned()
+            .unwrap_or(Boundary::Function);
+        // Fully-unknown operand: stay permissive (record a best-effort target).
+        if matches!(op, Ty::Var(_) | Ty::Error) {
+            let tgt = match &boundary {
+                Boundary::Function if self.throws.is_some() => QMarkTarget::Throw,
+                Boundary::Function if self.is_async => QMarkTarget::AsyncReturn,
+                Boundary::Function => QMarkTarget::FnReturn,
+                Boundary::Do(_) => QMarkTarget::DoBlock,
+                Boundary::Lambda(_) => QMarkTarget::Lambda,
+            };
+            self.record_qmark(site, tgt);
+            return self.fresh();
+        }
+        match boundary {
+            Boundary::Function => self.qmark_function(site, &op, span),
+            Boundary::Do(shape) => self.qmark_do(site, &shape, &op, span),
+            Boundary::Lambda(ret) => self.qmark_lambda(site, &ret, &op, span),
+        }
+    }
+
+    fn qmark_function(&mut self, site: ExprId, op: &Ty, span: Span) -> Ty {
+        let ret = self.zexp(&self.ret.clone());
+        let ret_res = self.as_result(&ret);
+        let ret_opt = self.as_option(&ret);
+        let throws = self.throws.clone().map(|t| self.zexp(&t));
+        let has_ctx = ret_res.is_some() || ret_opt.is_some() || throws.is_some();
+        // C9: inside `throws E`, `?` on `Result<T, E>` unwraps or throws.
+        if let Some(te) = &throws {
+            if let Some((t, oe)) = self.as_result(op) {
+                if self.err_eq(&oe, te) {
+                    self.record_qmark(site, QMarkTarget::Throw);
+                    return t;
+                }
+            }
+        }
+        // C1 / C3: fn returns `Result<U, E>`, operand `Result<T, E>` (exact E).
+        if let Some((_, re)) = &ret_res {
+            if let Some((t, oe)) = self.as_result(op) {
+                if self.err_eq(&oe, re) {
+                    let tgt = if self.is_async {
+                        QMarkTarget::AsyncReturn
+                    } else {
+                        QMarkTarget::FnReturn
+                    };
+                    self.record_qmark(site, tgt);
+                    return t;
+                }
+            }
+        }
+        // C2: fn returns `Option<U>`, operand `Option<T>`.
+        if ret_opt.is_some() {
+            if let Some(t) = self.as_option(op) {
+                let tgt = if self.is_async {
+                    QMarkTarget::AsyncReturn
+                } else {
+                    QMarkTarget::FnReturn
+                };
+                self.record_qmark(site, tgt);
+                return t;
+            }
+        }
+        self.qmark_fail(has_ctx, op, span)
+    }
+
+    fn qmark_do(&mut self, site: ExprId, shape: &MonadShape, op: &Ty, span: Span) -> Ty {
+        match shape {
+            MonadShape::Option => {
+                if let Some(t) = self.as_option(op) {
+                    self.record_qmark(site, QMarkTarget::DoBlock);
+                    return t;
+                }
+                self.qmark_fail(true, op, span)
+            }
+            MonadShape::Result(re) => {
+                if let Some((t, oe)) = self.as_result(op) {
+                    if self.err_eq(&oe, re) {
+                        self.record_qmark(site, QMarkTarget::DoBlock);
+                        return t;
+                    }
+                }
+                self.qmark_fail(true, op, span)
+            }
+            // C6 / C7: `do` over Promise/Effect whose result nests Result/Option.
+            MonadShape::Effect | MonadShape::Promise => {
+                if let Some((t, _)) = self.as_result(op) {
+                    self.record_qmark(site, QMarkTarget::DoBlock);
+                    return t;
+                }
+                if let Some(t) = self.as_option(op) {
+                    self.record_qmark(site, QMarkTarget::DoBlock);
+                    return t;
+                }
+                self.qmark_fail(true, op, span)
+            }
+            // A user-monad do block admits no `?` (no generic MonadError).
+            MonadShape::Dict(_) => {
+                self.emit(
+                    ErrCode::QMarkCtx,
+                    span,
+                    "`?` is not allowed in a `do` block over a user monad; use `match`/`bind`"
+                        .to_string(),
+                );
+                self.fresh()
+            }
+            // An already-diagnosed ambiguous do block: stay permissive.
+            MonadShape::Unknown => {
+                self.record_qmark(site, QMarkTarget::DoBlock);
+                self.fresh()
+            }
+        }
+    }
+
+    fn qmark_lambda(&mut self, site: ExprId, ret: &Ty, op: &Ty, span: Span) -> Ty {
+        let ret = self.zexp(ret);
+        let ret_res = self.as_result(&ret);
+        let ret_opt = self.as_option(&ret);
+        let has_ctx = ret_res.is_some() || ret_opt.is_some();
+        if let Some((_, re)) = &ret_res {
+            if let Some((t, oe)) = self.as_result(op) {
+                if self.err_eq(&oe, re) {
+                    self.record_qmark(site, QMarkTarget::Lambda);
+                    return t;
+                }
+            }
+        }
+        if ret_opt.is_some() {
+            if let Some(t) = self.as_option(op) {
+                self.record_qmark(site, QMarkTarget::Lambda);
+                return t;
+            }
+        }
+        self.qmark_fail(has_ctx, op, span)
+    }
+
+    /// Emit the right `?` diagnostic: `E-QMARK-TYPE` when the boundary admits
+    /// `?` but the operand doesn't fit; `E-QMARK-CTX` when no context applies.
+    fn qmark_fail(&mut self, has_ctx: bool, op: &Ty, span: Span) -> Ty {
+        if has_ctx {
+            self.emit(
+                ErrCode::QMarkType,
+                span,
+                format!(
+                    "the `?` operand `{}` does not match the enclosing context's error/option type",
+                    self.print(op)
+                ),
+            );
+        } else {
+            self.emit(
+                ErrCode::QMarkCtx,
+                span,
+                "`?` is not allowed here: the enclosing function returns neither `Result` nor `Option` and is not `throws`-colored".to_string(),
+            );
+        }
+        self.fresh()
+    }
+
+    /// `!` — unwrap-or-panic on `Option<T>` / `Result<T, E>` -> `T`.
+    fn unwrap_bang(&mut self, ot: &Ty, span: Span) -> Ty {
+        if let Some(t) = self.as_option(ot) {
+            return t;
+        }
+        if let Some((t, _)) = self.as_result(ot) {
+            return t;
+        }
+        // Permissive for a still-unknown operand.
+        if matches!(self.zexp(ot), Ty::Var(_) | Ty::Error) {
+            return self.fresh();
+        }
+        self.emit(
+            ErrCode::TypeMismatch,
+            span,
+            format!(
+                "`!` requires an `Option` or `Result`, found `{}`",
+                self.print(ot)
+            ),
+        );
+        self.fresh()
+    }
+
+    /// `try e` / `try await e`: discharge a `throws E` color into
+    /// `Result<T, E>`. `E-TRY-PURE` if the operand is not a throwing call.
+    fn infer_tryexpr(&mut self, ast: &Ast, node: ExprId, operand: ExprId, span: Span) -> Ty {
+        self.in_try += 1;
+        let (payload, eff, shape) = match ast.expr(operand).kind.clone() {
+            ExprKind::Await(inner) => {
+                // `try await e`: the await's rejection is caught into `Err`.
+                let it = self.infer(ast, inner);
+                let eff = self.effect_of_expr(ast, inner);
+                (self.unwrap_promise(&it), eff, TryShape::Await)
+            }
+            _ => {
+                let ot = self.infer(ast, operand);
+                let eff = self.effect_of_expr(ast, operand);
+                (ot, eff, TryShape::Sync)
+            }
+        };
+        self.in_try -= 1;
+        self.tables.try_shapes.insert(node, shape);
+        match eff {
+            // A resolved throwing call: discharge its color into `Result<T, E>`.
+            Some((_, Some(er))) => {
+                let e = self.zexp(&er);
+                self.make_result(payload, e)
+            }
+            // A resolved, genuinely non-throwing call: `E-TRY-PURE`.
+            Some((_, None)) => {
+                self.emit(
+                    ErrCode::TryPure,
+                    span,
+                    "`try` operand is not a throwing call; there is no `throws` color to discharge"
+                        .to_string(),
+                );
+                payload
+            }
+            // An unresolved / permissive operand: the callee has no recorded
+            // effect because it resolved to nothing with a Flint `throws`
+            // signature. This is the case for a *foreign* callee (its effects
+            // live in the companion `.js`, not yet modelled here) or a
+            // *derive-generated* callee (synthesized without a body). We stay
+            // permissive BY DESIGN rather than emit `E-TRY-PURE`: assuming such
+            // a callee is non-throwing would wrongly reject legitimate
+            // `try foreignThatThrows()`. Revisited at M8, when companion
+            // verification makes foreign effect signatures total and this arm
+            // can distinguish a genuinely-pure foreign callee from a throwing
+            // one; until then `try` on an unresolved callee discharges into a
+            // fresh error type.
+            None => {
+                let e = self.fresh();
+                self.make_result(payload, e)
+            }
+        }
+    }
+
+    /// `await e`: legal only inside `async`. Unwraps `Promise<U>`; an
+    /// async-`throws` callee reifies into `Result<U, E>` unless the caller
+    /// shares the color (then it propagates).
+    fn infer_await(&mut self, ast: &Ast, node: ExprId, inner: ExprId, span: Span) -> Ty {
+        if !self.is_async && self.in_try == 0 {
+            self.emit(
+                ErrCode::TypeMismatch,
+                span,
+                "`await` is only allowed inside an `async` function (or a `try await` discharge)"
+                    .to_string(),
+            );
+        }
+        let inner_ty = self.infer(ast, inner);
+        let (callee_async, callee_throws) =
+            self.effect_of_expr(ast, inner).unwrap_or((false, None));
+        // `await` on a value that is neither a `Promise<_>` nor an async call is
+        // a type error when the operand's type is *concrete* and known not to be
+        // awaitable (`await 5`). An unresolved / opaque / foreign operand (a
+        // fresh var, `Json`, a nominal without a statically-known shape) stays
+        // permissive — the same foreign/Json convention `try` uses — since its
+        // runtime value may legitimately be a thunked `Promise`.
+        if !callee_async && self.is_concrete_nonawaitable(&inner_ty) {
+            self.emit(
+                ErrCode::TypeMismatch,
+                span,
+                format!(
+                    "type mismatch: `await` expects a `Promise<...>`, found `{}`",
+                    self.print(&inner_ty)
+                ),
+            );
+        }
+        let payload = self.unwrap_promise(&inner_ty);
+        let (result, reified) = match &callee_throws {
+            Some(er) if callee_async => {
+                if self.throws_matches(er) {
+                    (payload, false)
+                } else {
+                    let e = self.zexp(er);
+                    (self.make_result(payload, e), true)
+                }
+            }
+            _ => (payload, false),
+        };
+        self.tables.awaits.insert(
+            node,
+            AwaitInfo {
+                direct_async_callee: callee_async,
+                reified,
+            },
+        );
+        result
     }
 
     // ---- lambdas & records --------------------------------------------
@@ -1709,6 +2512,10 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.bind(name, t.clone());
             }
         }
+        // A lambda is a hard `?`-propagation barrier (§6, C8): a `?` inside it
+        // targets the lambda's OWN return type, never the enclosing function.
+        let lam_ret = ret_expected.clone().unwrap_or_else(|| self.fresh());
+        self.boundaries.push(Boundary::Lambda(lam_ret.clone()));
         let body_ty = match &ret_expected {
             Some(r) => {
                 self.check(ast, body, r);
@@ -1716,6 +2523,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
             None => self.infer(ast, body),
         };
+        self.boundaries.pop();
         self.pop_scope();
         let ft = Ty::Fn {
             params: param_types,
@@ -2009,6 +2817,494 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
+    // ================================================================
+    // Match exhaustiveness + usefulness (Maranget)
+    // ================================================================
+
+    /// Check a `match`'s arms for exhaustiveness (`E-MATCH-EXHAUST`, with a
+    /// witness pattern) and for unreachable arms (`W-MATCH-UNREACHABLE`).
+    /// Guarded arms do not contribute to exhaustiveness (their guard may fail).
+    fn check_match_coverage(&mut self, ast: &Ast, arms: &[MatchArm], sty: &Ty, span: Span) {
+        // Arrays get a dedicated length-class analysis.
+        if let Ty::Ctor { head, args } = sty {
+            if self.cx.prim_head("Array") == Some(*head) && args.len() == 1 {
+                let elem = args[0].clone();
+                self.array_coverage(ast, arms, &elem, span);
+                return;
+            }
+        }
+        // Only diagnose over a type whose constructor set we know; an unknown
+        // (variable / foreign / unresolved) scrutinee stays permissive.
+        if !self.is_coverable(sty) {
+            return;
+        }
+        let rows: Vec<Vec<RPat>> = arms
+            .iter()
+            .filter(|a| a.guard.is_none())
+            .map(|a| vec![lower_rpat(ast, a.pat, self.cx.interner)])
+            .collect();
+        let types = vec![sty.clone()];
+        if let Some(w) = self.useful(&rows, &[RPat::Wild], &types) {
+            let witness = self.render_rpat(w.first().unwrap_or(&RPat::Wild), sty);
+            self.emit(
+                ErrCode::MatchExhaust,
+                span,
+                format!("this `match` is not exhaustive: this case is not covered: {witness}"),
+            );
+        }
+        // Unreachable arms: an arm not useful w.r.t. the prior UNGUARDED arms.
+        let mut prior: Vec<Vec<RPat>> = Vec::new();
+        for arm in arms {
+            let row = vec![lower_rpat(ast, arm.pat, self.cx.interner)];
+            if self.useful(&prior, &row, &types).is_none() {
+                self.emit(
+                    ErrCode::MatchUnreachable,
+                    ast.pat(arm.pat).span,
+                    "this match arm is unreachable: earlier arms already cover it".to_string(),
+                );
+            }
+            if arm.guard.is_none() {
+                prior.push(row);
+            }
+        }
+    }
+
+    /// Whether the scrutinee type has a constructor set we analyze.
+    fn is_coverable(&self, ty: &Ty) -> bool {
+        match self.zexp(ty) {
+            Ty::Tuple(_) | Ty::Record { .. } => true,
+            Ty::Ctor { head, .. } => {
+                matches!(self.cx.sigs.get(&head), Some(Signature::Enum { .. }))
+                    || matches!(self.cx.sigs.get(&head), Some(Signature::Record { .. }))
+                    || self.cx.is_scalar(head)
+            }
+            _ => false,
+        }
+    }
+
+    /// The constructor signature of a column type: the complete set of
+    /// constructors (finite), or `Infinite` (scalars / unknown — needs a
+    /// wildcard). Arrays as a *nested* column are treated as `Infinite`.
+    fn col_signature(&self, ty: &Ty) -> ColSig {
+        let z = self.zexp(ty);
+        if let Ty::Tuple(es) = &z {
+            return ColSig::Complete(vec![CtorKey::Tuple(es.len())]);
+        }
+        if let Ty::Record { .. } = &z {
+            return ColSig::Complete(vec![CtorKey::Record]);
+        }
+        if let Ty::Ctor { head, .. } = &z {
+            if self.cx.prim_head("Bool") == Some(*head) {
+                return ColSig::Complete(vec![CtorKey::Bool(true), CtorKey::Bool(false)]);
+            }
+            if self.cx.prim_head("Unit") == Some(*head) {
+                return ColSig::Complete(vec![CtorKey::Unit]);
+            }
+            if let Some(Signature::Enum { variants, .. }) = self.cx.sigs.get(head) {
+                return ColSig::Complete(
+                    variants.iter().map(|(n, _)| CtorKey::Variant(*n)).collect(),
+                );
+            }
+            if matches!(self.cx.sigs.get(head), Some(Signature::Record { .. })) {
+                return ColSig::Complete(vec![CtorKey::Record]);
+            }
+        }
+        ColSig::Infinite
+    }
+
+    /// The argument sub-types of a constructor applied to `col_ty`.
+    fn ctor_arg_types(&self, col_ty: &Ty, ck: &CtorKey) -> Vec<Ty> {
+        match ck {
+            CtorKey::Bool(_) | CtorKey::Unit | CtorKey::Lit(_) => Vec::new(),
+            CtorKey::Tuple(n) => match self.zexp(col_ty) {
+                Ty::Tuple(es) => es,
+                _ => vec![Ty::Error; *n],
+            },
+            CtorKey::Record => self
+                .record_fields(&self.zexp(col_ty))
+                .map(|fs| fs.into_iter().map(|(_, t, _)| t).collect())
+                .unwrap_or_default(),
+            CtorKey::Variant(name) => self.variant_payload_types(col_ty, *name),
+        }
+    }
+
+    /// The payload types of an enum variant, substituting the enum's type
+    /// parameters by the applied arguments.
+    fn variant_payload_types(&self, col_ty: &Ty, name: Symbol) -> Vec<Ty> {
+        let Ty::Ctor { head, args } = self.zexp(col_ty) else {
+            return Vec::new();
+        };
+        let Some(Signature::Enum { params, variants }) = self.cx.sigs.get(&head) else {
+            return Vec::new();
+        };
+        let Some((_, payload)) = variants.iter().find(|(n, _)| *n == name) else {
+            return Vec::new();
+        };
+        let map: HashMap<TyVarId, Ty> = params
+            .iter()
+            .map(|g| g.var)
+            .zip(args.iter().cloned())
+            .collect();
+        payload.iter().map(|t| subst_map(t, &map)).collect()
+    }
+
+    /// The record field names of a record column type, in canonical (sorted)
+    /// order.
+    fn record_field_names(&self, ty: &Ty) -> Vec<Symbol> {
+        self.record_fields(&self.zexp(ty))
+            .map(|fs| fs.into_iter().map(|(n, _, _)| n).collect())
+            .unwrap_or_default()
+    }
+
+    /// Maranget usefulness with a witness: is `q` useful against matrix `P`
+    /// (does some value match `q` but no row of `P`)? Returns the witness row
+    /// if so. Exhaustiveness = `!useful(arms, [_])`.
+    fn useful(&self, matrix: &[Vec<RPat>], q: &[RPat], types: &[Ty]) -> Option<Vec<RPat>> {
+        if types.is_empty() {
+            // 0 columns: useful iff no row remains (no row matches ()).
+            return if matrix.is_empty() {
+                Some(Vec::new())
+            } else {
+                None
+            };
+        }
+        // Defensive width invariant: the query and every matrix row must have as
+        // many columns as `types`. `rpat_args` keeps this true even for
+        // ill-arity source patterns, but a future lowering change must not be
+        // able to abort the checker worker by desyncing the widths — fail the
+        // debug build loudly, and in release skip this (already-diagnosed)
+        // `match` gracefully rather than index out of bounds.
+        debug_assert_eq!(q.len(), types.len(), "usefulness query/column width desync");
+        if q.len() != types.len() || matrix.iter().any(|r| r.len() != types.len()) {
+            return None;
+        }
+        let col_ty = &types[0];
+        match &q[0] {
+            RPat::Wild => self.useful_wild(matrix, q, types, col_ty),
+            other => {
+                let ck = self.rpat_ctor(other);
+                match ck {
+                    // A structural constructor (variant/tuple/record/bool/unit).
+                    Some(ck) => {
+                        let arg_ts = self.ctor_arg_types(col_ty, &ck);
+                        let mut sub_types = arg_ts.clone();
+                        sub_types.extend_from_slice(&types[1..]);
+                        let spec = self.specialize(matrix, &ck, col_ty);
+                        let qargs = self.rpat_args(other, col_ty, &ck);
+                        let mut qq = qargs;
+                        qq.extend_from_slice(&q[1..]);
+                        self.useful(&spec, &qq, &sub_types)
+                            .map(|w| self.rebuild(&ck, &arg_ts, w))
+                    }
+                    // A literal / array pattern: an "infinite" constructor.
+                    None => {
+                        let def = self.default_matrix(matrix);
+                        self.useful(&def, &q[1..], &types[1..]).map(|mut w| {
+                            w.insert(0, RPat::Wild);
+                            w
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    fn useful_wild(
+        &self,
+        matrix: &[Vec<RPat>],
+        q: &[RPat],
+        types: &[Ty],
+        col_ty: &Ty,
+    ) -> Option<Vec<RPat>> {
+        match self.col_signature(col_ty) {
+            ColSig::Complete(ctors) => {
+                let present = self.present_roots(matrix);
+                let missing: Vec<&CtorKey> =
+                    ctors.iter().filter(|c| !present.contains(*c)).collect();
+                if missing.is_empty() {
+                    // All constructors used: recurse into each.
+                    for ck in &ctors {
+                        let arg_ts = self.ctor_arg_types(col_ty, ck);
+                        let mut sub_types = arg_ts.clone();
+                        sub_types.extend_from_slice(&types[1..]);
+                        let spec = self.specialize(matrix, ck, col_ty);
+                        let mut qq = vec![RPat::Wild; arg_ts.len()];
+                        qq.extend_from_slice(&q[1..]);
+                        if let Some(w) = self.useful(&spec, &qq, &sub_types) {
+                            return Some(self.rebuild(ck, &arg_ts, w));
+                        }
+                    }
+                    None
+                } else {
+                    // Some constructor missing: default matrix on the rest.
+                    let def = self.default_matrix(matrix);
+                    self.useful(&def, &q[1..], &types[1..]).map(|w_rest| {
+                        let ck = missing[0].clone();
+                        let arity = self.ctor_arg_types(col_ty, &ck).len();
+                        let head = RPat::Ctor(ck, vec![RPat::Wild; arity]);
+                        let mut out = vec![head];
+                        out.extend(w_rest);
+                        out
+                    })
+                }
+            }
+            ColSig::Infinite => {
+                let def = self.default_matrix(matrix);
+                self.useful(&def, &q[1..], &types[1..]).map(|mut w| {
+                    w.insert(0, RPat::Wild);
+                    w
+                })
+            }
+        }
+    }
+
+    /// The set of root constructors appearing in column 0 of the matrix.
+    fn present_roots(&self, matrix: &[Vec<RPat>]) -> Vec<CtorKey> {
+        let mut out: Vec<CtorKey> = Vec::new();
+        for row in matrix {
+            if let Some(ck) = row.first().and_then(|p| self.rpat_ctor(p)) {
+                if !out.contains(&ck) {
+                    out.push(ck);
+                }
+            }
+        }
+        out
+    }
+
+    /// Specialize the matrix by constructor `ck`: keep wildcard rows (expanding
+    /// to `arity` wildcards) and rows whose head is `ck` (splicing its args).
+    fn specialize(&self, matrix: &[Vec<RPat>], ck: &CtorKey, col_ty: &Ty) -> Vec<Vec<RPat>> {
+        let arity = self.ctor_arg_types(col_ty, ck).len();
+        let mut out = Vec::new();
+        for row in matrix {
+            // Defensive: an empty row cannot be specialized (see the width
+            // invariant in `useful`). Skip it rather than panic on `unwrap`.
+            let Some((head, rest)) = row.split_first() else {
+                continue;
+            };
+            match head {
+                RPat::Wild => {
+                    let mut r = vec![RPat::Wild; arity];
+                    r.extend_from_slice(rest);
+                    out.push(r);
+                }
+                _ if self.rpat_ctor(head).as_ref() == Some(ck) => {
+                    let mut r = self.rpat_args(head, col_ty, ck);
+                    r.extend_from_slice(rest);
+                    out.push(r);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The default matrix: rows whose column 0 is a wildcard, minus that column.
+    fn default_matrix(&self, matrix: &[Vec<RPat>]) -> Vec<Vec<RPat>> {
+        matrix
+            .iter()
+            .filter(|r| matches!(r.first(), Some(RPat::Wild)))
+            .map(|r| r[1..].to_vec())
+            .collect()
+    }
+
+    /// The constructor key of a reduced pattern, if it is a structural
+    /// constructor (not a wildcard, literal, or array).
+    fn rpat_ctor(&self, p: &RPat) -> Option<CtorKey> {
+        match p {
+            RPat::Ctor(ck, _) => Some(ck.clone()),
+            RPat::Rec(_) => Some(CtorKey::Record),
+            // A decoded literal is a nullary constructor: it participates in
+            // reachability (a repeated `0` arm is unreachable) but its column
+            // type stays `Infinite`, so exhaustiveness still requires a wildcard.
+            RPat::Lit(v) => Some(CtorKey::Lit(v.clone())),
+            _ => None,
+        }
+    }
+
+    /// The sub-patterns of a constructor pattern, in the column type's canonical
+    /// argument order.
+    fn rpat_args(&self, p: &RPat, col_ty: &Ty, ck: &CtorKey) -> Vec<RPat> {
+        // Every branch returns exactly the constructor's *declared* arity of
+        // sub-patterns. A source pattern with the wrong number of fields
+        // (already reported `E-ARITY`) must NOT desync the matrix row width from
+        // the column-type width the usefulness recursion expects, or a later
+        // `q[0]` / `split_first` would index an empty row and abort the worker.
+        let arity = self.ctor_arg_types(col_ty, ck).len();
+        match p {
+            RPat::Ctor(_, args) => {
+                let mut out: Vec<RPat> = args.iter().take(arity).cloned().collect();
+                out.resize(arity, RPat::Wild);
+                out
+            }
+            RPat::Rec(map) => {
+                // Re-order named record sub-patterns positionally; missing
+                // fields (and `..` rest) become wildcards.
+                self.record_field_names(col_ty)
+                    .iter()
+                    .map(|n| {
+                        map.iter()
+                            .find(|(fn_, _)| fn_ == n)
+                            .map(|(_, p)| p.clone())
+                            .unwrap_or(RPat::Wild)
+                    })
+                    .collect()
+            }
+            _ => vec![RPat::Wild; arity],
+        }
+    }
+
+    /// Rebuild a witness by wrapping the first `arity` witness columns under
+    /// constructor `ck`.
+    fn rebuild(&self, ck: &CtorKey, arg_ts: &[Ty], mut w: Vec<RPat>) -> Vec<RPat> {
+        let n = arg_ts.len();
+        let rest = w.split_off(n.min(w.len()));
+        let mut args = w;
+        while args.len() < n {
+            args.push(RPat::Wild);
+        }
+        let mut out = vec![RPat::Ctor(ck.clone(), args)];
+        out.extend(rest);
+        out
+    }
+
+    /// Render a witness pattern for a diagnostic message.
+    fn render_rpat(&self, p: &RPat, ty: &Ty) -> String {
+        match p {
+            RPat::Wild | RPat::Lit(_) => "_".to_string(),
+            RPat::Ctor(CtorKey::Lit(_), _) => "_".to_string(),
+            RPat::Ctor(CtorKey::Bool(b), _) => b.to_string(),
+            RPat::Ctor(CtorKey::Unit, _) => "()".to_string(),
+            RPat::Ctor(CtorKey::Tuple(_), args) => {
+                let elem_ts = match self.zexp(ty) {
+                    Ty::Tuple(es) => es,
+                    _ => vec![Ty::Error; args.len()],
+                };
+                let parts: Vec<String> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| self.render_rpat(a, elem_ts.get(i).unwrap_or(&Ty::Error)))
+                    .collect();
+                format!("({})", parts.join(", "))
+            }
+            RPat::Ctor(CtorKey::Record, _) => "{ .. }".to_string(),
+            RPat::Ctor(CtorKey::Variant(name), args) => {
+                let nm = self.cx.interner.resolve(*name).to_string();
+                if args.is_empty() {
+                    nm
+                } else {
+                    let arg_ts = self.variant_payload_types(ty, *name);
+                    let parts: Vec<String> = args
+                        .iter()
+                        .enumerate()
+                        .map(|(i, a)| self.render_rpat(a, arg_ts.get(i).unwrap_or(&Ty::Error)))
+                        .collect();
+                    format!("{}({})", nm, parts.join(", "))
+                }
+            }
+            RPat::Rec(_) => "{ .. }".to_string(),
+            RPat::Arr { elems, rest } => {
+                let mut parts: Vec<String> = elems.iter().map(|_| "_".to_string()).collect();
+                if *rest {
+                    parts.push("..".to_string());
+                }
+                format!("[{}]", parts.join(", "))
+            }
+        }
+    }
+
+    /// Dedicated array exhaustiveness, element-aware, over length classes
+    /// (`docs/monads-and-effects.md` — array patterns with rest).
+    ///
+    /// Each length class runs the Maranget usefulness over the *element*
+    /// columns, so a gap that is hidden by matching lengths but exposed by the
+    /// element patterns (`[true]` present but `[false]` missing) is reported
+    /// with a naming witness (`[false]`). A fixed-length pattern `[p0, …, pn]`
+    /// contributes its element patterns at length `n+1`; a rest pattern
+    /// `[p0, …, pk, ..]` contributes its prefix (padded with wildcards) at every
+    /// length `>= k`, and covers all lengths above the analysed bound iff its
+    /// prefix columns are themselves exhaustive.
+    fn array_coverage(&mut self, ast: &Ast, arms: &[MatchArm], elem: &Ty, span: Span) {
+        let mut fixed: Vec<Vec<RPat>> = Vec::new(); // exact-length element rows
+        let mut rests: Vec<Vec<RPat>> = Vec::new(); // rest-prefix element rows
+        let mut catch_all = false;
+        for arm in arms.iter().filter(|a| a.guard.is_none()) {
+            match lower_rpat(ast, arm.pat, self.cx.interner) {
+                RPat::Wild => catch_all = true,
+                RPat::Arr { elems, rest: false } => fixed.push(elems),
+                RPat::Arr { elems, rest: true } => rests.push(elems),
+                // A non-array, non-wildcard pattern can't occur on an array; be
+                // conservative and treat it as covering nothing.
+                _ => {}
+            }
+        }
+        if catch_all {
+            return;
+        }
+        let max_fixed = fixed.iter().map(|e| e.len()).max().unwrap_or(0);
+        let max_rest = rests.iter().map(|e| e.len()).max().unwrap_or(0);
+        let bound = max_fixed.max(max_rest);
+        // Concrete length classes 0..=bound: within each, the applicable rows
+        // are the exact-length fixed patterns plus every rest pattern whose
+        // prefix fits (padded with wildcards to this length).
+        for len in 0..=bound {
+            let mut matrix: Vec<Vec<RPat>> = Vec::new();
+            for e in &fixed {
+                if e.len() == len {
+                    matrix.push(e.clone());
+                }
+            }
+            for p in &rests {
+                if p.len() <= len {
+                    let mut row = p.clone();
+                    row.resize(len, RPat::Wild);
+                    matrix.push(row);
+                }
+            }
+            let types = vec![elem.clone(); len];
+            let q = vec![RPat::Wild; len];
+            if let Some(w) = self.useful(&matrix, &q, &types) {
+                self.emit_array_gap(&w, elem, false, span);
+                return;
+            }
+        }
+        // Lengths strictly above `bound`. With no rest pattern, every such
+        // length is entirely uncovered. Otherwise the only applicable rows are
+        // the rest patterns (their prefixes padded with wildcards); coverage of
+        // the unbounded tail reduces to the usefulness of the prefix columns.
+        if rests.is_empty() {
+            self.emit_array_gap(&vec![RPat::Wild; max_fixed + 1], elem, true, span);
+        } else {
+            let mut matrix: Vec<Vec<RPat>> = Vec::new();
+            for p in &rests {
+                let mut row = p.clone();
+                row.resize(max_rest, RPat::Wild);
+                matrix.push(row);
+            }
+            let types = vec![elem.clone(); max_rest];
+            let q = vec![RPat::Wild; max_rest];
+            if let Some(w) = self.useful(&matrix, &q, &types) {
+                self.emit_array_gap(&w, elem, true, span);
+            }
+        }
+    }
+
+    /// Emit `E-MATCH-EXHAUST` for an uncovered array shape, rendering the
+    /// element witness columns as `[w0, w1, …]` (with a trailing `..` when the
+    /// gap stands for all longer arrays).
+    fn emit_array_gap(&mut self, elems: &[RPat], elem_ty: &Ty, more: bool, span: Span) {
+        let mut parts: Vec<String> = elems.iter().map(|w| self.render_rpat(w, elem_ty)).collect();
+        if more {
+            parts.push("..".to_string());
+        }
+        let witness = format!("[{}]", parts.join(", "));
+        self.emit(
+            ErrCode::MatchExhaust,
+            span,
+            format!("this `match` is not exhaustive: this case is not covered: {witness}"),
+        );
+    }
+
     // ---- helpers -------------------------------------------------------
 
     fn array_of(&self, elem: Ty) -> Ty {
@@ -2218,6 +3514,122 @@ enum InstanceCheck {
     Unknown,
     /// No instance exists — a hard error.
     No,
+}
+
+// ============================================================================
+// Match-coverage reduced patterns (Maranget)
+// ============================================================================
+
+/// A reduced pattern for exhaustiveness/usefulness analysis (structure only;
+/// bindings and wildcards collapse to [`RPat::Wild`]).
+#[derive(Clone)]
+enum RPat {
+    /// `_` / a binding — matches anything.
+    Wild,
+    /// A structural constructor (enum variant / tuple / bool / unit) with its
+    /// sub-patterns.
+    Ctor(CtorKey, Vec<RPat>),
+    /// A record pattern, as a field-name → sub-pattern association.
+    Rec(Vec<(Symbol, RPat)>),
+    /// A non-`Bool`/`Unit` literal (an infinite-domain constant), carrying its
+    /// decoded value so equal literals collapse and distinct literals stay
+    /// distinct in the usefulness matrix (`W-MATCH-UNREACHABLE` on a repeated
+    /// arm). The domain stays infinite, so exhaustiveness still needs a wildcard.
+    Lit(LitKey),
+    /// An array pattern with an optional trailing rest.
+    Arr { elems: Vec<RPat>, rest: bool },
+}
+
+/// A decoded literal value used as a nullary constructor key for usefulness.
+/// (`Number` is keyed by its IEEE-754 bit pattern so the key is `Eq`.)
+#[derive(Clone, PartialEq, Eq)]
+enum LitKey {
+    Int(i128),
+    Num(u64),
+    Str(String),
+    Char(char),
+}
+
+/// A structural constructor key identifying one case of a finite type.
+#[derive(Clone, PartialEq, Eq)]
+enum CtorKey {
+    /// An enum variant, by name.
+    Variant(Symbol),
+    /// A boolean case.
+    Bool(bool),
+    /// The unit value.
+    Unit,
+    /// A tuple of the given arity (a single constructor).
+    Tuple(usize),
+    /// A record (a single constructor; fields resolved from the type).
+    Record,
+    /// A decoded non-`Bool`/`Unit` literal (a nullary constructor drawn from an
+    /// infinite domain — participates in reachability, never in exhaustiveness).
+    Lit(LitKey),
+}
+
+/// The constructor signature of a column type.
+enum ColSig {
+    /// A finite, complete constructor set.
+    Complete(Vec<CtorKey>),
+    /// An infinite domain (scalars, unknown types, nested arrays) — coverage
+    /// requires a wildcard.
+    Infinite,
+}
+
+/// Lower an AST pattern to a reduced pattern for coverage analysis.
+fn lower_rpat(ast: &Ast, pat: PatId, interner: &Interner) -> RPat {
+    match &ast.pat(pat).kind {
+        PatKind::Wildcard | PatKind::Bind(_) | PatKind::Error => RPat::Wild,
+        PatKind::Lit(l) => match l {
+            Lit::Bool(b) => RPat::Ctor(CtorKey::Bool(*b), Vec::new()),
+            Lit::Unit => RPat::Ctor(CtorKey::Unit, Vec::new()),
+            // Carry the decoded value (M4 literal decoding) so equal literals
+            // collapse and distinct ones stay distinct for reachability.
+            Lit::Int(s) => RPat::Lit(LitKey::Int(parse_int(&interner.resolve(*s)))),
+            Lit::Number(s) => RPat::Lit(LitKey::Num(parse_number(&interner.resolve(*s)).to_bits())),
+            Lit::Str(s) => RPat::Lit(LitKey::Str(unescape_str(&interner.resolve(*s)))),
+            Lit::Char(s) => RPat::Lit(LitKey::Char(unescape_char(&interner.resolve(*s)))),
+        },
+        PatKind::Variant { name, payload } => RPat::Ctor(
+            CtorKey::Variant(*name),
+            payload
+                .iter()
+                .map(|p| lower_rpat(ast, *p, interner))
+                .collect(),
+        ),
+        PatKind::Tuple(elems) => RPat::Ctor(
+            CtorKey::Tuple(elems.len()),
+            elems
+                .iter()
+                .map(|p| lower_rpat(ast, *p, interner))
+                .collect(),
+        ),
+        PatKind::Record { fields, .. } => {
+            // Positional by field-name map; missing fields become wildcards when
+            // re-ordered against the record type at specialization.
+            RPat::Rec(
+                fields
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.name,
+                            f.pat
+                                .map(|p| lower_rpat(ast, p, interner))
+                                .unwrap_or(RPat::Wild),
+                        )
+                    })
+                    .collect(),
+            )
+        }
+        PatKind::Array { elems, has_rest } => RPat::Arr {
+            elems: elems
+                .iter()
+                .map(|p| lower_rpat(ast, *p, interner))
+                .collect(),
+            rest: *has_rest,
+        },
+    }
 }
 
 /// Expand a function type's lone tuple parameter into a real parameter list:

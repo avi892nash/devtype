@@ -256,13 +256,13 @@ fn err_code_inventory_is_sane() {
 fn err_code_inventory_count() {
     // Guards against accidental additions/removals. Update deliberately when
     // the spec grows a new diagnostic.
-    assert_eq!(ErrCode::ALL.len(), 55, "unexpected ErrCode inventory size");
+    assert_eq!(ErrCode::ALL.len(), 56, "unexpected ErrCode inventory size");
 
     let warnings = ErrCode::ALL
         .iter()
         .filter(|c| c.severity() == Severity::Warning)
         .count();
-    assert_eq!(warnings, 7, "unexpected warning count");
+    assert_eq!(warnings, 8, "unexpected warning count");
 }
 
 #[test]
@@ -300,6 +300,7 @@ fn err_code_extensions_are_the_only_uncited() {
         vec![
             "E-PARSE",
             "E-MATCH-EXHAUST",
+            "W-MATCH-UNREACHABLE",
             "E-TYPE-MISMATCH",
             "E-ARITY",
             "E-NO-INSTANCE",

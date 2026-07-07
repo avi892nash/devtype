@@ -84,10 +84,84 @@ pub struct HirTables {
     pub instantiations: HashMap<ExprId, Vec<Ty>>,
     /// Trait-dictionary obligations of bound-polymorphic calls.
     pub dict_reqs: Vec<DictReq>,
-    /// `do`/`?`/`!`/`try`/`await`/`pure`/`match` sites, for M5.
+    /// `do`/`?`/`!`/`try`/`await`/`pure`/`match` sites, tagged for M7 codegen.
     pub deferred: Vec<DeferredSite>,
+    /// The resolved monad of every `do` block, keyed by its `Do` [`ExprId`].
+    pub do_kinds: HashMap<ExprId, DoKind>,
+    /// The resolved propagation target of every `?` (`Try`) site.
+    pub qmark_targets: HashMap<ExprId, QMarkTarget>,
+    /// The resolved discharge shape of every `try` (`TryExpr`) site.
+    pub try_shapes: HashMap<ExprId, TryShape>,
+    /// The run-position/await metadata of every `await` (`Await`) site.
+    pub awaits: HashMap<ExprId, AwaitInfo>,
     /// Decoded literal values.
     pub literals: HashMap<ExprId, LitVal>,
+}
+
+/// The resolved monad of a `do` block: which of the four compiler-known
+/// direct-style lowerings applies, or the dictionary path for a user monad.
+///
+/// `docs/monads-and-effects.md` §1 (the four known monads) / §3.5 (dictionary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoKind {
+    /// `Option`/`Result` — flat early-return / labeled-break statements.
+    OptionResult,
+    /// `Effect` — one thunk `() => { … }` (laziness preserved).
+    Effect,
+    /// `Promise` — one `async () => { … }` using native `await`.
+    Promise,
+    /// A user monad — the dictionary `bind`/`pure` chain via `(Monad, head)`.
+    Dict {
+        /// The `Monad` trait `DefId`.
+        trait_def: DefId,
+        /// The user monad's head constructor `DefId`.
+        head: DefId,
+    },
+}
+
+/// What a `?` operator propagates to — the innermost enclosing boundary it
+/// targets, per the C1–C9 table (`docs/monads-and-effects.md` §6). M7 codegen
+/// picks early-return vs in-thunk short-circuit vs throw from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QMarkTarget {
+    /// C1/C2 — early `return` of the `Err`/`None` from the enclosing function.
+    FnReturn,
+    /// C3 — the enclosing `async` function resolves with `Err`/`None`.
+    AsyncReturn,
+    /// C4–C7 — the enclosing `do` block short-circuits (its value becomes the
+    /// `Err`/`None`, or `pure(Err e)` for Effect/Promise).
+    DoBlock,
+    /// C8 — the enclosing `LambdaExpr` returns the `Err`/`None`.
+    Lambda,
+    /// C9 — inside a `throws E` function, unwrap `Ok` or `throw` the `Err` into
+    /// the typed channel.
+    Throw,
+}
+
+/// How a `try` expression discharges the `throws` color it fences.
+///
+/// `docs/monads-and-effects.md` §3.4 / §4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TryShape {
+    /// `try e` on a synchronous `throws E` call — a try/catch fence yielding
+    /// `Result<T, E>`.
+    Sync,
+    /// `try await e` on an `async … throws E` call — the rejection is caught
+    /// into `Err`, yielding `Result<T, E>`.
+    Await,
+}
+
+/// Metadata about an `await` site for M7 codegen (`docs/monads-and-effects.md`
+/// §5 calling convention).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AwaitInfo {
+    /// Whether the awaited operand is a direct call to a statically-known
+    /// `async function` (native or foreign). If so codegen emits `await f(x)`
+    /// directly; otherwise `await e()` (the cold-thunk tax).
+    pub direct_async_callee: bool,
+    /// Whether the awaited callee is `throws`-colored and the color was reified
+    /// into `Result<T, E>` here (caller does not share the color).
+    pub reified: bool,
 }
 
 /// How a call / method / ident / ctor site resolved.

@@ -279,6 +279,10 @@ struct BodyJob {
     generics: Vec<GenericInfo>,
     ret: Ty,
     body: ExprId,
+    /// The body's declared `async` color (`docs/monads-and-effects.md` §5).
+    is_async: bool,
+    /// The body's declared `throws E` color, if any (§3.4).
+    throws: Option<Ty>,
 }
 
 /// What a [`BodyJob`] belongs to.
@@ -565,6 +569,8 @@ impl<'a> TypeCk<'a> {
                         generics: sig.generics.clone(),
                         ret: sig.ret.clone(),
                         body: f.body,
+                        is_async: sig.is_async,
+                        throws: sig.throws.clone(),
                     });
                     self.sigs.insert(d, Signature::Fn(sig));
                 }
@@ -580,6 +586,8 @@ impl<'a> TypeCk<'a> {
                         generics: Vec::new(),
                         ret: t.clone(),
                         body: *value,
+                        is_async: false,
+                        throws: None,
                     });
                     self.sigs.insert(d, Signature::Let(t));
                 }
@@ -667,6 +675,8 @@ impl<'a> TypeCk<'a> {
                                 generics: sig_item.sig.generics.clone(),
                                 ret: sig_item.sig.ret.clone(),
                                 body,
+                                is_async: sig_item.sig.is_async,
+                                throws: sig_item.sig.throws.clone(),
                             });
                         }
                     }
@@ -1188,6 +1198,8 @@ impl<'a> TypeCk<'a> {
                 generics: sig.generics.clone(),
                 ret: sig.ret.clone(),
                 body: f.body,
+                is_async: sig.is_async,
+                throws: sig.throws.clone(),
             });
         }
 
@@ -1704,6 +1716,8 @@ impl<'a> TypeCk<'a> {
                 &job.generics,
                 &job.ret,
                 job.body,
+                job.is_async,
+                job.throws.clone(),
             );
             let n = res.diags.len();
             diags.extend(res.diags);

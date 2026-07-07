@@ -39,7 +39,7 @@ pub use check::{
 pub use config::{Config, ConfigError, ConfigWarning};
 pub use graph::{Module, ModuleGraph, ModuleId};
 pub use hir::{
-    DeferKind, DeferredSite, DictReq, HirTables, LitVal, Resolution, TypedDecl, TypedMethod,
-    TypedProject,
+    AwaitInfo, DeferKind, DeferredSite, DictReq, DoKind, HirTables, LitVal, QMarkTarget,
+    Resolution, TryShape, TypedDecl, TypedMethod, TypedProject,
 };
 pub use resolve::{DefId, DefInfo, DefKind, Res, Resolved};

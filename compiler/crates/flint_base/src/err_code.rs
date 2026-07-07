@@ -44,6 +44,10 @@ pub enum ErrCode {
     /// the rule (exhaustiveness is discussed in `docs/language/Syntax.md`) but
     /// assigns no code.
     MatchExhaust,
+    /// A `match` arm is unreachable (already covered by earlier arms).
+    /// Compiler-assigned code; the spec describes usefulness/redundancy but
+    /// assigns no code. Warning severity (the program is still well-formed).
+    MatchUnreachable,
 
     // ---- Body type checking (M4 slice B; compiler extensions) -----------
     // The type-system spec (`docs/type-system-and-errors.md`) mandates
@@ -228,6 +232,7 @@ impl ErrCode {
     pub const ALL: &'static [ErrCode] = &[
         ErrCode::Parse,
         ErrCode::MatchExhaust,
+        ErrCode::MatchUnreachable,
         ErrCode::TypeMismatch,
         ErrCode::Arity,
         ErrCode::NoInstance,
@@ -288,6 +293,7 @@ impl ErrCode {
         match self {
             ErrCode::Parse => "E-PARSE",
             ErrCode::MatchExhaust => "E-MATCH-EXHAUST",
+            ErrCode::MatchUnreachable => "W-MATCH-UNREACHABLE",
             ErrCode::TypeMismatch => "E-TYPE-MISMATCH",
             ErrCode::Arity => "E-ARITY",
             ErrCode::NoInstance => "E-NO-INSTANCE",
@@ -355,7 +361,8 @@ impl ErrCode {
             | ErrCode::FfiRelDynimport
             | ErrCode::FfiEval
             | ErrCode::FfiGenericReturn
-            | ErrCode::FfiPhantom => Severity::Warning,
+            | ErrCode::FfiPhantom
+            | ErrCode::MatchUnreachable => Severity::Warning,
 
             ErrCode::Parse
             | ErrCode::MatchExhaust
@@ -418,6 +425,7 @@ impl ErrCode {
             self,
             ErrCode::Parse
                 | ErrCode::MatchExhaust
+                | ErrCode::MatchUnreachable
                 | ErrCode::TypeMismatch
                 | ErrCode::Arity
                 | ErrCode::NoInstance

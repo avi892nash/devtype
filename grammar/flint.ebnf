@@ -94,14 +94,26 @@ DeriveDecl    = "derive" "impl" Upper "<" Upper ">" Newline+ ;
 
 (* ------------- Operator aliases (PureScript fixity model) -------- *)
 (* An operator is an ALIAS for a named binary function — a library     *)
-(* concern, never a new grammar production. `|>` itself is defined in  *)
-(* Std.Function, not in this grammar:                                  *)
-(*     function applyTo<A, B>(x: A, f: (A) -> B) -> B = f(x)           *)
-(*     export infixl 1 applyTo as |>                                   *)
+(* concern, never a new grammar production. `|>`, `==`, `++`, `<` etc. *)
+(* are all defined in std this way, not in this grammar.               *)
+(*                                                                     *)
+(* TWO FORMS (revision 2026-07-08 — hole-marker fixity):               *)
+(*   Plain alias:  export infix 4 eq as ==                             *)
+(*     `a == b` rewrites to `eq(a, b)` — binary application.           *)
+(*   Hole-marker:  export infixl 1 applyFirst(_, ...) as |>            *)
+(*     The `(_, ...)` states WHERE the left operand lands: when the    *)
+(*     RIGHT operand is a call `f(x, y)`, the left operand is spliced  *)
+(*     as its first argument — `a |> f(x, y)` rewrites to `f(a, x, y)`;*)
+(*     when the right operand is not a call, the named function is the *)
+(*     binary fallback — `a |> f` rewrites to `applyFirst(a, f)`,      *)
+(*     i.e. `f(a)`. This is GENERAL library machinery: any operator    *)
+(*     may use it; the compiler has NO special case for any DefId.     *)
 (* Precedence 0..9 orders user operators AMONG THEMSELVES at the       *)
-(* OpExpr level (below the built-in operators). Aliased functions must *)
-(* be binary; operators resolve through ordinary imports/exports.      *)
-FixityDecl    = ( "infixl" | "infixr" | "infix" ) IntLit Ident "as" OpSym Newline+ ;
+(* OpExpr level. Aliased functions must be binary; operators resolve   *)
+(* through ordinary imports/exports.                                   *)
+FixityDecl    = ( "infixl" | "infixr" | "infix" ) IntLit FixityTarget "as" OpSym Newline+ ;
+FixityTarget  = Ident HoleMarker? ;
+HoleMarker    = "(" "_" "," "..." ")" ;   (* left operand -> first argument *)
 (* IntLit must be 0..9 — enforced at PARSE time. Same-precedence      *)
 (* mixing of conflicting associativities is E-OP-ASSOC even when the  *)
 (* offending operators become adjacent only AFTER tighter operators   *)
@@ -154,17 +166,27 @@ VariantPayload= "(" Type ( "," Type )* ")"
 LetDecl       = "let" Ident ":" Type "=" Expr Newline+ ;
 
 (* Every function REQUIRES param types and a return type.            *)
-(* `throws E` is a FUNCTION-LEVEL exception effect, symmetric with    *)
-(* `async`: it colors the function. Inside a `throws E` function,     *)
-(* calls to other `throws E` functions are DIRECT (propagation is     *)
-(* implicit, like exceptions in TS/Swift); anywhere else a throwing   *)
-(* call must be discharged with the `try` expression, which yields    *)
-(* Result<T, E> (E-THROWS-CTX otherwise; E must match exactly after   *)
-(* alias expansion — no implicit widening). Raising is the std        *)
-(* function  Std.Exception.throw : <E, A>(e: E) -> A throws E  — no   *)
-(* keyword. Like `async`, the throws bit is a calling-convention fact *)
+(* `throws E` is a FUNCTION-LEVEL exception effect (typed exceptions  *)
+(* v5, 2026-07-08). Three rules:                                      *)
+(*   MARKING — `throws E` is part of the function's type; one error   *)
+(*   type per function (combine cases in one enum).                   *)
+(*   PROPAGATION — calling a throwable function makes the caller      *)
+(*   throwable; there is NO call-site syntax. Calling a `throws E`    *)
+(*   function from a function not marked `throws E` is E-THROWS-CTX   *)
+(*   (E must match exactly after alias expansion — no widening) —     *)
+(*   UNLESS the call sits inside a `try` block:                       *)
+(*   HANDLING — only via the TryCatchExpr block construct (see        *)
+(*   Expressions), shaped like if/else. There is NO `try expr`        *)
+(*   expression and NO automatic Result bridge — converting an        *)
+(*   exception to a value is ordinary code inside the catch.          *)
+(* Raising is the std function                                        *)
+(*   Std.Exception.throw : <E, A>(e: E) -> A throws E  — no keyword.  *)
+(* Like `async`, the throws bit is a calling-convention fact          *)
 (* serialized in the .fli. `async … throws E` = a Promise that may    *)
-(* REJECT with E; discharge with `try await e`.                       *)
+(* REJECT with E; `await`ing it inside a matching-colored function    *)
+(* re-raises; handle with `try { await e } catch (…) { … }`.          *)
+(* Exceptions are deliberately NOT a monad: no Exception<T> value,    *)
+(* no bind, no do-notation — errors-as-values is Result<T, E>.        *)
 FnDecl        = "async"? "function" Ident Generics? "(" Params? ")" "->" Type Throws? FnBody ;
 Throws        = "throws" Type ;
 FnBody        = Block
@@ -247,11 +269,12 @@ ExportItem    = ( Ident | Upper ) ( "as" ( Ident | Upper ) )?
 (*   function f(...) -> T throws JsError          — may throw         *)
 (*   async function f(...) -> T throws JsError    — may reject        *)
 (*   function f(...) -> Effect<Except<T>>         — fails when RUN    *)
-(* (Except<T> = Result<T, JsError>, a std alias — what `try` yields.) *)
+(* (Except<T> = Result<T, JsError>, a std alias.)                     *)
 (* The generated glue NORMALIZES raw JS failures into the typed       *)
-(* channel (FlintRaise carrying a JsError); user code discharges with *)
-(* `try` / `try await`. FlintPanic always re-propagates. See          *)
-(* docs/foreign-functions.md.                                         *)
+(* channel (FlintRaise carrying a JsError); user code handles with a  *)
+(* `try { … } catch (e: JsError) { … }` block or propagates by        *)
+(* carrying the `throws JsError` color. FlintPanic always             *)
+(* re-propagates. See docs/foreign-functions.md.                      *)
 ForeignDecl   = "foreign" ( ForeignFn | ForeignLet | ForeignType ) ;
 ForeignFn     = "async"? "function" Ident Generics?
                 "(" Params? ")" "->" Type Throws? Newline+ ;
@@ -294,9 +317,14 @@ TypeAtom      = "(" Type ")"
               | Upper            (* nominal type / constructor *)
               | Ident ;          (* lowercase => type variable  *)
 
-RecordType    = "{" ( RecordFieldT ( "," RecordFieldT )* ","? )? RowTail? "}" ;
+(* OPEN RECORDS: REJECTED (ruling 2026-07-08). Record types are always *)
+(* CLOSED — no `..` / `| r` row tail in the surface language. The      *)
+(* existing coding patterns (nominal types, explicit narrowing         *)
+(* functions) cover the use cases; the design record lives in          *)
+(* docs/proposals/open-records.md. Row machinery inside the unifier    *)
+(* remains an implementation detail, never user-visible.               *)
+RecordType    = "{" ( RecordFieldT ( "," RecordFieldT )* ","? )? "}" ;
 RecordFieldT  = "export"? Ident ":" Type ;   (* per-field `export` => abstract record *)
-RowTail       = "|" Ident ;      (* row-polymorphic open record (PureScript-style) *)
 TupleType     = "(" Type "," Type ( "," Type )* ")" ;
 (* TRAILING COMMAS: permitted in every braced/bracketed comma list    *)
 (* (enum variants, record types/exprs/patterns, arrays, call args,    *)
@@ -319,7 +347,8 @@ Statement     = LetStmt
 
 LetStmt       = "let" Pattern ( ":" Type )? "=" Expr Newline+ ;   (* immutable binding *)
 (* `for` is effect-only iteration sugar: the body and the whole `for`  *)
-(* have type Effect<Unit>; it desugars to `forEach(Expr, |Pattern| Block)`.*)
+(* have type Effect<Unit>; it desugars to                               *)
+(* `forEach(Expr, (Pattern) => Block)`.                                 *)
 (* It CANNOT mutate a binding (there is nothing to mutate); it only     *)
 (* sequences effects, so it type-checks only in an effectful context.  *)
 ForStmt       = "for" Pattern "in" Expr Block ;
@@ -340,17 +369,26 @@ ExprStmt      = Expr Newline+ ;
 (* e.g. with a trailing `+` or an open delimiter, continues           *)
 (* naturally.) Postfix `?` `!` `(` `.` `[` likewise never attach      *)
 (* across a newline.                                                  *)
-Expr          = OpExpr ;
+Expr          = OrExpr ;
+(* REVISION 2026-07-08: `==` `!=` `<` `<=` `>` `>=` `++` are NO LONGER *)
+(* grammar operators. They are ordinary library operators defined in   *)
+(* std via FixityDecl (Eq/Ord/Semigroup traits, derive-backed) and     *)
+(* parse at the OpExpr level like any user operator. Arithmetic        *)
+(* `+ - * / %` stays built-in (numeric-only, 1:1 with JS).             *)
+(*                                                                     *)
+(* PRECEDENCE SLOT RULING: the user-operator level sits BETWEEN        *)
+(* `and`/`or` and arithmetic — `and`/`or` bind LOOSER than every user  *)
+(* operator; `+ - * / %` bind TIGHTER. So `a + 1 == b * 2` is          *)
+(* `(a + 1) == (b * 2)` and `a == b and c == d` is                     *)
+(* `(a == b) and (c == d)` — exactly the old built-in behavior, now    *)
+(* derived from the level placement instead of dedicated productions.  *)
+OrExpr        = AndExpr  ( "or"  AndExpr )* ;
+AndExpr       = OpExpr   ( "and" OpExpr )* ;
 (* USER OPERATORS parse FLAT and are re-associated afterwards by the  *)
 (* fixities in scope (PureScript model) — resolution is per-module    *)
 (* and per-declaration, so checking stays local. An unknown OpSym is  *)
 (* E-OP-UNKNOWN; conflicting same-precedence mixing is E-OP-ASSOC.    *)
-OpExpr        = OrExpr ( OpSym OrExpr )* ;           (* x |> f |> g  *)
-OrExpr        = AndExpr  ( "or"  AndExpr )* ;
-AndExpr       = EqExpr   ( "and" EqExpr )* ;
-EqExpr        = CmpExpr  ( ( "==" | "!=" ) CmpExpr )* ;   (* structural, via Eq *)
-CmpExpr       = ConcatExpr ( ( "<" | "<=" | ">" | ">=" ) ConcatExpr )* ;
-ConcatExpr    = AddExpr  ( "++" AddExpr )* ;         (* String/Array concat only *)
+OpExpr        = AddExpr ( OpSym AddExpr )* ;         (* x |> f |> g  *)
 AddExpr       = MulExpr  ( ( "+" | "-" ) MulExpr )* ; (* numeric only *)
 MulExpr       = UnaryExpr ( ( "*" | "/" | "%" ) UnaryExpr )* ;
 UnaryExpr     = ( "-" | "not" )? PostfixExpr ;
@@ -361,7 +399,10 @@ Postfix       = "?"                  (* propagate Result/Option — typing conte
                                         C1-C8, docs/monads-and-effects.md §6 *)
               | "!"                  (* unwrap-or-panic (explicit, greppable)  *)
               | "(" Args? ")"        (* call *)
-              | "." Ident            (* field access / method (UFCS) *)
+              | "." Ident            (* record FIELD access ONLY (UFCS removed
+                                        2026-07-08); a field holding a function
+                                        is called via the ordinary `(` postfix.
+                                        Std usage = free functions + `|>`.     *)
               | "[" Expr "]" ;       (* index *)
 Args          = Expr ( "," Expr )* ;
 
@@ -380,7 +421,7 @@ PrimaryExpr   = Literal
               | MatchExpr
               | DoExpr
               | PureExpr
-              | TryExpr
+              | TryCatchExpr
               | AwaitExpr
               | LambdaExpr
               | DynImportExpr ;      (* code-split point *)
@@ -421,14 +462,19 @@ PureExpr      = "pure" "(" Expr ")" ;   (* the enclosing do block's Monad
                                            instance outside a do block);
                                            E-PURE-AMBIG if undeterminable *)
 
-(* `try` discharges the throws effect: for `e : T` from a callee      *)
-(* `throws E`, `try e : Result<T, E>`; for an async-throws callee,     *)
-(* `try await e : Result<T, E>` (the rejection is caught). The catch  *)
-(* fence catches ONLY the typed channel (FlintRaise); FlintPanic and   *)
-(* foreign junk re-propagate. `try` on a non-throwing operand is       *)
-(* E-TRY-PURE.                                                        *)
-TryExpr       = "try" ( AwaitExpr | TryOperand ) ;
-TryOperand    = PrimaryExpr AwaitPostfix* ;   (* no trailing ?/! — like await *)
+(* `try`/`catch` is THE handling construct for typed exceptions        *)
+(* (v5, 2026-07-08) — a block-expression shaped like if/else. The try  *)
+(* block is the ONLY place a non-throwing function may call throwable  *)
+(* code; the catch binds the typed error. Both blocks must produce the *)
+(* SAME type (like if/else); the catch type must equal the error type  *)
+(* of the throwable calls inside the try block (alias expansion        *)
+(* applies, no widening). The catch fence catches ONLY the typed       *)
+(* channel (FlintRaise); FlintPanic and foreign junk re-propagate.     *)
+(* A try block containing no throwable call is E-TRY-PURE.             *)
+(* There is NO `try expr` expression form and NO automatic Result      *)
+(* bridge — `try { Ok(load(s)) } catch (e: E) { Err(e) }` is how you   *)
+(* reify an exception as a value, in ordinary code.                    *)
+TryCatchExpr  = "try" Block "catch" "(" Ident ":" Type ")" Block ;
 
 (* `await` binds tighter than `?`/`!`: AwaitPostfix excludes them, so *)
 (* `await fetchJson(u)?` parses structurally as                       *)
@@ -438,7 +484,16 @@ AwaitExpr     = "await" AwaitOperand ;
 AwaitOperand  = PrimaryExpr AwaitPostfix* ;
 AwaitPostfix  = "(" Args? ")" | "." Ident | "[" Expr "]" ;
 
-LambdaExpr    = "|" LambdaParams? "|" ( Expr | Block ) ;
+(* JS ARROW SYNTAX (revision 2026-07-08): `(acc, s) => acc + area(s)`. *)
+(* Parens are REQUIRED around the parameter list in v1 (no bare        *)
+(* `x => e`) — keeps the grammar LL(2); may relax later.               *)
+(* PARSER NOTE (cover grammar, exactly TS): `(` in expression position *)
+(* parses as parenthesized-expr / tuple / unit, then REINTERPRETS as a *)
+(* parameter list when `=>` follows the closing paren. `() => e` is a  *)
+(* nullary lambda (never UnitLit-then-error). Match arms keep their    *)
+(* own `=>` — a MatchArm parses a Pattern, not an expression, so the   *)
+(* two uses never meet.                                                *)
+LambdaExpr    = "(" LambdaParams? ")" "=>" ( Expr | Block ) ;
 LambdaParams  = LambdaParam ( "," LambdaParam )* ;
 LambdaParam   = ( Ident | "_" ) ( ":" Type )? ;
 (* Lambda param types are inferred bidirectionally from the expected  *)
@@ -483,17 +538,24 @@ TuplePat      = "(" Pattern "," Pattern ( "," Pattern )* ")" ;
 
 
 (* ----------------------------- Lexical --------------------------- *)
-Literal       = IntLit | NumberLit | StringLit | CharLit | BoolLit | UnitLit ;
+Literal       = IntLit | NumberLit | StringLit | TemplateLit | CharLit
+              | BoolLit | UnitLit ;
 IntLit        = Digit+ ;                                    (* Int: safe integer *)
 NumberLit     = Digit+ "." Digit+ ( ( "e" | "E" ) ( "+" | "-" )? Digit+ )? ; (* Number: f64 *)
-StringLit     = '"' ( StringChar | Interp )* '"' ;
-Interp        = "${" Expr "}" ;                            (* "hi ${name}" *)
+(* JS TEMPLATE STRINGS (revision 2026-07-08): interpolation lives ONLY *)
+(* in backtick templates — exactly JS, and the emitted JS is           *)
+(* byte-identical to the source template. Plain `"…"` strings have NO  *)
+(* interpolation; a literal `${` in them needs no escape.              *)
+StringLit     = '"' StringChar* '"' ;
+TemplateLit   = "`" ( TemplateChar | Interp )* "`" ;
+Interp        = "${" Expr "}" ;                            (* `hi ${name}` *)
 CharLit       = "'" Char "'" ;
-(* StringChar/Char: any source char except the closing quote,        *)
-(* backslash, or (in strings) an unescaped `${`. Escapes (shared by  *)
-(* strings and chars):                                               *)
-(*   \n \r \t \0 \\ \" \' \$ \u{H+}   (1-6 hex digits, must be a     *)
-(* valid Unicode scalar). `\$` suppresses interpolation.             *)
+(* StringChar/Char: any source char except the closing quote or       *)
+(* backslash. TemplateChar: any char except backtick, backslash, or   *)
+(* an unescaped `${`. Escapes (shared):                               *)
+(*   \n \r \t \0 \\ \" \' \` \$ \u{H+}   (1-6 hex digits, must be a   *)
+(* valid Unicode scalar). `\$` suppresses interpolation in templates  *)
+(* only; the old `\$` escape in plain strings is retired.             *)
 BoolLit       = "true" | "false" ;
 UnitLit       = "(" ")" ;
 
@@ -506,8 +568,17 @@ Upper         = UpperLetter ( Letter | Digit | "_" )* ;
 
 (* Operator symbols (for FixityDecl / OpExpr): maximal munch over     *)
 (* OpChar; an OpSym may NOT equal any reserved/structural token       *)
-(*   = -> <- => . .. | ? ! ++ == != < <= > >= + - * / %               *)
+(*   = -> <- => . .. ... | ? ! + - * / %                              *)
 (* (those are lexed as their own tokens and stay grammar-level).      *)
+(* OPERATOR-ELIGIBLE STRUCTURAL TOKENS (revision 2026-07-08):         *)
+(*   == != < <= > >= ++                                               *)
+(* are still lexed as their own tokens (`<`/`>` remain the TypeArgs / *)
+(* Generics delimiters; Gt-splitting is unchanged) but at OpExpr      *)
+(* position and in FixityDecl they behave as ordinary user operators, *)
+(* resolved through the fixities in scope — std defines all seven     *)
+(* (Eq / Ord / Semigroup). The `Upper <` rule below is unchanged:     *)
+(* in expression position `Upper <` always commits to TypeArgs;       *)
+(* parenthesize to compare against a bare constructor.                *)
 (* COMMENTS WIN inside a munch: `//` and `/*` begin a comment even    *)
 (* mid-run, so the munch stops before them (`a+//x` = `a`, `+`,       *)
 (* comment). Consequently no user operator may contain `//` or `/*`.  *)
@@ -525,10 +596,10 @@ Comment       = LineComment | BlockComment ;
 LineComment   = "//" { any-char-except-newline } ;
 BlockComment  = "/*" { any-char } "*/" ;                   (* nestable *)
 
-(* Reserved keywords:                                                *)
+(* Reserved keywords (33):                                           *)
 (*   module import as type enum trait impl function foreign          *)
-(*   async throws try let return for in if else match do await derive*)
-(*   and or not true false pure                                      *)
+(*   async throws try catch let return for in if else match do await *)
+(*   derive and or not true false pure                               *)
 (*   export infixl infixr infix                                      *)
 (* (Flint is immutable: mutation is the std `Ref<T>`, which lives in  *)
 (*  `Effect`. The backend `$`-suffixes any identifier that collides   *)

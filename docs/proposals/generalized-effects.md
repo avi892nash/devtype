@@ -1,93 +1,151 @@
-# Proposal: generalizing `async` and `throws` into one effect system
+# Typed exceptions in Flint (v5 — final shape)
 
-Requested 2026-07-05 ("async and throwable should be generalised — give me
-options"). Status: **proposal — no decision yet.** The current two-keyword
-surface keeps working until a design is chosen; the M5 checker already treats
-both symmetrically internally, so any of these lands without rework of the
-core.
+2026-07-08. Changes from v4, per user direction: handling is a
+**`try { } catch { }` block, like if/else** — the `try expr` expression form
+and its automatic `Result` bridge are REMOVED. And the monad question is
+settled: **exceptions are not a monad here, on purpose** (§4).
 
-## What `async` and `throws` actually are
+## 1. The three rules
 
-Both are **calling-convention colors** with identical structure:
-
-| aspect | `async` | `throws E` |
-|---|---|---|
-| declares | "my result arrives later" | "I may fail with E" |
-| propagation | caller must be async (or handle) | caller must be throws-E (or handle) |
-| discharge | `await e` | `try e` → `Result<T, E>` |
-| combined discharge | `try await e` | — |
-| lowering | native `async function` / `await` | plain fn + `throw FlintRaise(e)` / one catch fence |
-| in the type | `(A) -> Promise<T>` as a value | `(A) -> T throws E` |
-| in `.fli` | serialized | serialized |
-
-A generalization = one grammar slot + one checker framework + one `.fli` form
-that both instantiate, extensible to future colors.
-
-## Design A — unified color clause (recommended)
+**Rule 1 — marking.** A function that can fail says so:
 
 ```flint
-function f(x: A) -> T with {async}
-function g(x: A) -> T with {throws JsError}
-function h(x: A) -> T with {async, throws JsError}
+function decode(u: Unknown) -> User throws DecodeError
 ```
 
-- `with { Color+ }` after the return type; the color set is CLOSED and
-  compiler-known (v1: `async`, `throws E`). `async function` / `-> T throws E`
-  can remain as sugar for the common single-color cases, or be retired —
-  separate cosmetic decision.
-- One framework: propagation rule ("a colored call is legal iff the caller
-  carries a superset of the callee's colors, payload types equal after alias
-  expansion"), one discharge table (`await` removes `async`, `try` removes
-  `throws`, `try await` removes both), one `.fli` serialization.
-- Future colors slot in **without new grammar or checker machinery** —
-  candidates: `yields T` (generators → `function*`), `blocking` (node-only
-  APIs), `reads Env` (compile-time DI). Each new color only defines its
-  propagation payload + discharge form + lowering.
-- Function types: `(A) -> T with {async, throws E}` — subsumes the current
-  `throws`-binds-to-nearest-arrow rule with explicit braces (clearer).
-- Cost: grammar + printer + `.fli` churn; checker internals mostly exist.
-  Lowerings are UNCHANGED (still native async / FlintRaise).
+`throws E` is part of the function's type. One error type per function —
+combine failure cases in one enum. An exception can come into existence in
+exactly two ways: calling `Std.Exception.throw(e)`, or calling a function
+marked `throws`.
 
-## Design B — keep the two keywords, unify only the machinery
+**Rule 2 — propagation.** Calling a throwable function makes the caller
+throwable. No syntax at the call site; the compiler enforces the signature:
 
-Surface stays exactly as today (`async function ... -> T throws E`). The
-checker's internal representation becomes the general color set from Design A
-(`ColorSet { async: bool, throws: Option<Ty> }` → `SmallVec<Color>`), so a
-future color is a checker/grammar addition but not a redesign.
+```flint
+function load(s: String) -> User throws DecodeError {
+  decode(parse(s))     // plain call — failure flows upward by itself
+}
+```
 
-- Zero churn now; the generalization is invisible until needed.
-- Risk: the third color, when it comes, forces the grammar decision anyway —
-  this defers rather than answers the question.
+Calling `decode` from a function NOT marked `throws DecodeError` is a compile
+error (`E-THROWS-CTX`) — unless the call sits inside a `try` block:
 
-## Design C — capability parameters (not recommended)
+**Rule 3 — handling.** `try/catch` is a block construct, shaped like
+if/else. The `try` block is the only place a non-throwing function may call
+throwable code; the `catch` receives the typed error:
 
-Effects as implicit context parameters (`function f(x: A)(using Async,
-Raise<E>) -> T`). Maximum generality (user-defined capabilities, local
-handlers), but: (1) it reintroduces implicit type-directed plumbing — the
-compile-speed thesis explicitly bans instance/argument *search*; (2) handlers
-either CPS-transform the output or thread objects through every call —
-breaking the flat-JS-output guarantee; (3) `.fli` signatures grow capability
-rows that ripple on every change. This is the Scala-3/Unison direction and it
-is a different language.
+```flint
+function safeLoad(s: String) -> Option<User> {
+  try {
+    let u = load(s)          // allowed here: the try provides the handler
+    Some(u)
+  } catch (e: DecodeError) {
+    log(showDecodeError(e))
+    None
+  }
+}
+```
 
-## Interaction with input 8 ("try should follow JS syntax")
+Like `if/else`, the whole `try/catch` is an expression: both blocks must
+produce the same type (here `Option<User>`). Used purely for effects, both
+can end in `Unit` and it reads as a plain statement. The catch type must
+equal the error type of the throwable calls inside the try block (alias
+expansion applies, no widening).
 
-Under Design A the discharge forms are the natural place to align with JS:
+Want the error as data? Write it — no compiler magic:
 
-- Keep expression form: `let r = try parse(s)` → `Result` (current).
-- Optional statement sugar, pure JS skin over the same semantics:
-  ```flint
-  try { let j = parse(s) ... } catch (e: JsError) { ... }
-  ```
-  lowers to exactly the one FlintRaise catch fence; the typed `catch`
-  parameter is the discharged payload. Purely additive; can ship with or
-  without Design A.
+```flint
+function asResult(s: String) -> Result<User, DecodeError> {
+  try { Ok(load(s)) } catch (e: DecodeError) { Err(e) }
+}
+```
 
-## Recommendation
+## 2. What this looks like in JavaScript
 
-**Design A**, shipped as: grammar `with { … }` clause + keep `async`/`throws`
-keyword sugar (so all existing code and examples stay valid), plus the
-`try/catch` statement sugar from input 8. One framework, JS-familiar
-discharge surface, zero lowering changes, future-proof. Decision needed
-before the S2 compiler-revision batch touches the checker; everything else in
-the JS-alignment revision is independent of this choice.
+```js
+// rule 2 — propagation is free: a plain call, nothing else
+function load(s) { return decode(parse(s)); }
+
+// raising — one native throw, wrapped so the fence can recognize it
+throw new FlintRaise(e);
+
+// rule 3 — the block lowers to a native try/catch with one guard
+try {
+  const u = load(s);
+  return Some(u);
+} catch (_e) {
+  if (!(_e instanceof FlintRaise)) throw _e;   // panics & foreign junk fly on
+  const e = _e.value;
+  log(showDecodeError(e));
+  return None;
+}
+```
+
+The happy path costs nothing (an untaken try/catch is free in modern JS
+engines). Panics (`!`) and unknown foreign errors are never caught by
+`catch` — the typed channel is the only thing it sees.
+
+## 3. Comparison — this is the Swift/Java family, minus their warts
+
+| | Java checked | Swift | **Flint** |
+|---|---|---|---|
+| mark | `throws IOException, SQLException` (many) | `throws` (untyped!) | `throws E` (one, typed) |
+| call site | nothing | `try` before every call | nothing (the signature carries it) |
+| handle | `try/catch` statement | `do/catch` | `try/catch` block-expression |
+| escape hatch | `RuntimeException` (unchecked) | `try!` | `!` panic (separate channel, never caught) |
+
+Java's pain was N checked exception types per signature metastasizing;
+Flint's single-`E`-per-function (enum your cases) keeps signatures flat.
+Swift's `throws` lost the error *type*; Flint keeps it, so `catch (e:
+DecodeError)` binds a real typed value.
+
+## 4. Clearing the monad question
+
+**A monad turns an effect into a value.** `Result<T, E>` is data: store it,
+pass it, look at it tomorrow. That is its whole point — and its whole cost:
+every producer wraps, every consumer unwraps.
+
+**An exception is deliberately not a value.** After `throw`, there is
+nothing to hold — the failure is control, in flight, changing which code
+runs next. That is *its* whole point: propagation costs no code and no
+allocations.
+
+One feature cannot be both, because "is a monad" literally means "the effect
+is data." Choosing `try/catch` handling commits exceptions to the control
+side — there is no `Exception<T>` value, no `bind`, no do-notation over
+exceptions, and none is wanted.
+
+What IS true (and was the source of the confusion): the two are
+*equivalent in expressive power* — any exception program can be mechanically
+rewritten as a `Result` program and vice versa. That equivalence is why a
+type system can track exceptions at all (the checker reasons about `throws
+E` exactly as if it were threading a `Result` — invisible to you). But
+equivalence of semantics is not identity of interface. Flint therefore
+ships both, honestly separated:
+
+| you want | use | error is |
+|---|---|---|
+| errors as data — collect, retry, aggregate | `Result<T, E>`, `?`, `match` | a value |
+| invisible propagation, handle in one place | `throws E`, `try/catch` | control |
+
+The bridge between them is ordinary code you can see (§1's `asResult`), not
+a hidden coercion. This is the same division Rust (values only), Java
+(control only), and Swift (control + `Result` in std) each landed on partway
+— Flint just refuses to blur the two.
+
+## 5. Status / deltas to implement
+
+The M5/M7 propagation machinery (rules 1–2) is shipped and unchanged. Deltas:
+
+1. Grammar: `TryCatchExpr = "try" Block "catch" "(" Ident ":" Type ")" Block`
+   replacing `TryExpr`; `try`-block capability rule in the checker (a
+   throwable call inside the try block is legal; catch type must match).
+2. Remove the `try expr -> Result` elaboration (and `try await expr` — its
+   replacement is `try { await f(x) } catch (e: E) { ... }`; awaiting a
+   typed-rejecting promise inside a same-marked function still re-raises).
+3. Codegen: emit the §2 block shape (the fence already exists).
+4. Update `?` context C9 (unchanged: `Result` unwrap-or-throw inside a
+   `throws` function — the value→control direction stays).
+5. Rewrite affected examples/docs (`showcase.flint`'s `(try jsonParse(raw))?`
+   becomes a try/catch or stays value-style via a `Result`-returning
+   wrapper — settled during the S1 spec rewrite).

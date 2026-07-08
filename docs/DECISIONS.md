@@ -42,14 +42,23 @@ files give always-on incremental checking.
 | 07-05 | **Lexical rulings** (surfaced by compiler-M1 review): Gt-splitting for nested generics (parser splits leading-`>` tokens closing type args; `>>` stays a user op in expressions); comments win over operator munch (no user op contains `//` or `/*`); lone `_` = wildcard token, `_x` is an Ident; escape set defined normatively | `Effect<Option<Coords>>` being unparseable; the Haskell `a--b` footgun |
 | 07-05 | **Pipe semantics**: the prelude `\|>` is PIPE-FIRST — `x \|> f(a, b)` means `f(x, a, b)` (Elixir/Gleam style; the natural reading in an uncurried language, and what every example already wrote). Mechanically it stays a library fixity alias (`Std.Function`, `export infixl 1 applyTo as \|>`); the compiler gives the prelude `applyTo` the first-argument-insertion lowering. A user-defined operator gets plain binary application | strict reverse-application `applyTo(x, f) = f(x)`, which reads well only with currying |
 | 07-05 | **Parser rulings** (surfaced by compiler-M2 review): no bare block expression — `{` in expr position is always a record (`{ x }` = shorthand); line continuation only via a leading USER OpSym (pipeline style), built-in operators never continue a line; `Upper <` always opens type args (parenthesize to compare); record spread at most one, leading only; fixity precedence 0..9 parse-enforced, E-OP-ASSOC transitive after reduction; at most one prefix op per operand; trailing commas everywhere except tuples | the `{ x }` block/record ambiguity; JS-style silent statement merging across newlines |
+| 07-08 | **JS arrow lambdas**: `(acc, s) => acc + area(s)`; parens required in v1; TS-style cover grammar (reinterpret parenthesized form on `=>`) | `\|a, b\| expr` pipes-lambda syntax |
+| 07-08 | **JS template strings**: interpolation only in backticks (`` `hi ${name}` ``), emitted byte-identical; plain `"…"` has no interpolation; `\$` escape retired for plain strings | interpolation inside `"…"` |
+| 07-08 | **Comparison/equality/concat operators leave the compiler**: `== != < <= > >= ++` become std library fixity operators backed by Eq / Ord / Semigroup traits (derive-backed, PureScript model); tokens stay lexed (`<`/`>` still delimit generics, Gt-splitting unchanged) but resolve through fixities. **Precedence-slot ruling**: user operators sit between `and`/`or` (looser) and arithmetic `+ - * / %` (tighter, stays built-in), so all old groupings are preserved | dedicated EqExpr/CmpExpr/ConcatExpr grammar levels |
+| 07-08 | **Hole-marker fixity** — general pipe-first machinery: `export infixl 1 applyFirst(_, ...) as \|>` declares that the left operand splices as the right call's first argument (`a \|> f(x)` → `f(a, x)`); holeless aliases stay plain binary. Compiler's special case for the prelude `applyTo` DefId deleted | per-DefId compiler special-casing of `\|>` |
+| 07-08 | **UFCS removed**: `.x` is record field access only; std usage is free functions + `\|>`; source shape = output shape | `value.method(args)` trait-method call syntax |
+| 07-08 | **Typed exceptions v5**: `throws E` marks; *calling a throwable function makes the caller throwable* (no call-site syntax, E-THROWS-CTX enforced); handling ONLY via the `try { } catch (e: E) { }` block-expression (shaped like if/else, both blocks same type). **Exceptions are deliberately not a monad** — monad = effect-as-value (`Result`), exception = effect-as-control; equal in power, separate interfaces; the bridge is ordinary code (`try { Ok(f()) } catch (e: E) { Err(e) }`). `catch` becomes reserved (33 keywords) | the `try expr → Result<T,E>` discharge expression and `try await expr`; `with`-clause effect unification; masking exceptions as a monad |
+| 07-08 | **Open records REJECTED**: record types are always closed; no `..`/`\| r` row tail in the surface language ("we have all the coding patterns that open records give"). Rows in the unifier stay a non-user-visible implementation detail; design record kept at docs/proposals/open-records.md | `{ name: String, .. }` open parameter types; RowTail grammar production |
+| 07-08 | **Runtime dissolution (PureScript Prim model)**: `@flint/runtime` dissolves into ordinary std module companions, tree-shaken like user code; the irreducible kernel (FlintRaise / FlintPanic / normalizeRaise — shared identity required by the catch fence) becomes the tiny `Std.Prim` companion | a monolithic `@flint/runtime` package |
+| 07-08 | **Effect flat-lowering set stays closed** (Option/Result/Effect/Promise); a verifiable `Flattenable` opt-in trait is documented as a future option (M12). **Split-size reporting** lands in M9: always-on estimator + `--accurate-sizes` (terser+gzip) per chunk | general inliner-based flattening |
 
 ## The keyword ledger
 
-Reserved (32): `module import as type enum trait impl function foreign async
-throws try let return for in if else match do await derive and or not true
-false pure export infixl infixr infix` — contextual: `from with`.
+Reserved (33): `module import as type enum trait impl function foreign async
+throws try catch let return for in if else match do await derive and or not
+true false pure export infixl infixr infix` — contextual: `from with`.
 
 Removed along the way: `pub fn const mut while flow seal extern defer worker`,
 `import type`, `#[…]` attributes. (`throws`/`try` were removed with the first
 error-model redesign and returned in 07-05's coloring design with new
-semantics.)
+semantics; `catch` joined in 07-08's exceptions v5.)

@@ -202,11 +202,35 @@ pub(crate) struct BodyChecker<'a, 'b> {
     /// Depth of enclosing `try` operands: while > 0 a directly-discharged
     /// `throws` call is legal (its color is being fenced), not `E-THROWS-CTX`.
     in_try: u32,
+    /// Stack of enclosing `try { } catch (e: T) { }` TRY blocks (innermost
+    /// last). While checking a try block, a throwable effect (a sync `throws`
+    /// call, an `await` of an async-`throws` callee, or a `?` unwrap-or-throw)
+    /// is legal iff its error type equals the frame's catch type (after alias
+    /// expansion, no widening) — else `E-CATCH-TYPE`. Popped before the catch
+    /// block is checked (the catch block is NOT fenced).
+    /// `docs/proposals/generalized-effects.md` §1.
+    catch_frames: Vec<CatchFrame>,
     /// The `(is_async, throws)` effect of every resolved call site, so `await` /
     /// `try` can read the callee's color off the operand call node.
     call_effects: HashMap<ExprId, (bool, Option<Ty>)>,
     diags: Vec<Diagnostic>,
     tables: HirTables,
+}
+
+/// One active `try { } catch (e: T) { }` fence
+/// (`docs/proposals/generalized-effects.md` §1). Lives on
+/// `BodyChecker::catch_frames` for the duration of the TRY block only.
+#[derive(Clone)]
+struct CatchFrame {
+    /// The declared catch type `T` (lowered).
+    catch_ty: Ty,
+    /// The span of the catch type annotation, for the `E-CATCH-TYPE`
+    /// secondary label ("the catch binds `T` here").
+    ty_span: Span,
+    /// Whether ANY throwable effect was discharged against this frame (a sync
+    /// `throws` call, an `await` of an async-`throws` callee, or a catch-form
+    /// `?`). A try block that saw none is `E-TRY-PURE`.
+    saw_throwable: bool,
 }
 
 /// One `?`-propagation boundary on the stack (`docs/monads-and-effects.md` §6).
@@ -277,6 +301,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             throws,
             boundaries: vec![Boundary::Function],
             in_try: 0,
+            catch_frames: Vec::new(),
             call_effects: HashMap::new(),
             diags: Vec::new(),
             tables: HirTables::default(),
@@ -493,6 +518,24 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.check_match(ast, e, scrutinee, &arms, Some(expected));
                 self.record_ty(e, expected.clone());
             }
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_ty,
+                catch_block,
+            } => {
+                let t = self.check_trycatch(
+                    ast,
+                    &try_block,
+                    binder,
+                    catch_ty,
+                    &catch_block,
+                    Some(expected),
+                    span,
+                );
+                self.record_ty(e, t.clone());
+                self.unify(expected, &t, span);
+            }
             ExprKind::Block(b) => {
                 let t = self.check_block(ast, &b, Some(expected));
                 self.record_ty(e, t.clone());
@@ -541,7 +584,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         let kind = ast.expr(e).kind.clone();
         let t = match kind {
             ExprKind::Lit(l) => self.infer_lit(e, &l),
-            ExprKind::InterpStr(parts) => {
+            ExprKind::InterpStr(parts) | ExprKind::Template(parts) => {
                 let string = self.cx.prim("String");
                 for p in &parts {
                     if let StrPart::Expr(pe) = p {
@@ -613,6 +656,12 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.defer(e, DeferKind::TryExpr);
                 self.infer_tryexpr(ast, e, inner, span)
             }
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_ty,
+                catch_block,
+            } => self.check_trycatch(ast, &try_block, binder, catch_ty, &catch_block, None, span),
             ExprKind::Await(inner) => {
                 self.defer(e, DeferKind::Await);
                 self.infer_await(ast, e, inner, span)
@@ -1260,6 +1309,13 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         if self.in_try > 0 {
             return;
         }
+        // Inside a `try { } catch (e: T) { }` block, the catch is the handler:
+        // the throwing call is legal iff its error type equals `T` (after alias
+        // expansion, no widening), and either way it is discharged HERE — it
+        // never colors the enclosing function.
+        if self.catch_frame_discharge(callee_e, span, "this call throws") {
+            return;
+        }
         match self.throws.clone() {
             Some(caller_e) if self.err_eq(&caller_e, callee_e) => {}
             Some(caller_e) => self.emit(
@@ -1280,6 +1336,42 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 ),
             ),
         }
+    }
+
+    /// Discharge a throwable effect against the innermost `try`/`catch` frame,
+    /// if one is active. The frame records that the try block saw a throwable
+    /// (so it is not `E-TRY-PURE`), and a mismatch between the effect's error
+    /// type and the frame's catch type is the rich `E-CATCH-TYPE` (secondary
+    /// label on the catch type annotation, plus note/help). `raises` names the
+    /// effect for the headline ("this call throws" / "awaiting this call
+    /// re-raises" / "this `?` would throw"). Returns whether a frame handled
+    /// the effect — the caller then skips the function-color rules, because
+    /// inside the try block the catch is the handler, never the signature.
+    fn catch_frame_discharge(&mut self, callee_e: &Ty, span: Span, raises: &str) -> bool {
+        let Some(frame) = self.catch_frames.last_mut() else {
+            return false;
+        };
+        frame.saw_throwable = true;
+        let (catch_ty, ty_span) = (frame.catch_ty.clone(), frame.ty_span);
+        if !self.err_eq(&catch_ty, callee_e) {
+            let thrown = self.print(callee_e);
+            let caught = self.print(&catch_ty);
+            self.diags.push(
+                Diagnostic::new(
+                    ErrCode::CatchType,
+                    span,
+                    format!(
+                        "{raises} `{thrown}`, but the enclosing `catch` binds `{caught}`; the error types must match exactly (no widening)"
+                    ),
+                )
+                .label(ty_span, format!("the catch binds `{caught}` here"))
+                .note("a try/catch catches exactly one error type; `throws E` is not widened")
+                .help(format!(
+                    "change the catch to `catch (e: {thrown})`, or convert with `.mapErr` inside the try"
+                )),
+            );
+        }
+        true
     }
 
     /// Apply an ordinary callee expression to positional args. A callee that
@@ -2263,7 +2355,23 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         let ret_opt = self.as_option(&ret);
         let throws = self.throws.clone().map(|t| self.zexp(&t));
         let has_ctx = ret_res.is_some() || ret_opt.is_some() || throws.is_some();
-        // C9: inside `throws E`, `?` on `Result<T, E>` unwraps or throws.
+        // C9 (catch-frame form, ruling 2026-07-08): inside a `try` block, `?`
+        // on `Result<T, E>` where E equals the catch type unwraps-or-throws —
+        // legal even in an otherwise uncolored function, because the thrown
+        // `FlintRaise` physically lands in the enclosing catch. The frame
+        // DOMINATES the function color here for the same reason: the throw
+        // happens inside the native try, so only the catch can receive it. A
+        // mismatched E is the precise `E-CATCH-TYPE` (via the shared discharge,
+        // which also counts the `?` toward the frame's throwable tally).
+        if !self.catch_frames.is_empty() {
+            if let Some((t, oe)) = self.as_result(op) {
+                self.catch_frame_discharge(&oe, span, "this `?` would throw");
+                self.record_qmark(site, QMarkTarget::Throw);
+                return t;
+            }
+        }
+        // C9 (function-color form): inside `throws E`, `?` on `Result<T, E>`
+        // unwraps or throws.
         if let Some(te) = &throws {
             if let Some((t, oe)) = self.as_result(op) {
                 if self.err_eq(&oe, te) {
@@ -2470,9 +2578,58 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
+    /// `try { .. } catch (e: T) { .. }` (grammar `TryCatchExpr`). Shaped like
+    /// `if`/`else`: both blocks produce the same type. The try block is a
+    /// handler fence — a throwable call inside it is legal even in an uncolored
+    /// function, provided its error type equals `T` after alias expansion (no
+    /// widening), else `E-CATCH-TYPE`; a try block with no throwable call is
+    /// `E-TRY-PURE`. The catch binds `binder: T` and is NOT fenced.
+    /// `docs/proposals/generalized-effects.md` §1, §5.
+    #[allow(clippy::too_many_arguments)]
+    fn check_trycatch(
+        &mut self,
+        ast: &Ast,
+        try_block: &Block,
+        binder: Symbol,
+        catch_ty_id: TypeId,
+        catch_block: &Block,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Ty {
+        let catch_ty = self.lower_local_type(ast, catch_ty_id);
+        let result = expected.cloned().unwrap_or_else(|| self.fresh());
+        // The try block: install a catch frame so throwable effects discharge
+        // against `catch_ty` rather than coloring the enclosing function.
+        self.catch_frames.push(CatchFrame {
+            catch_ty: catch_ty.clone(),
+            ty_span: ast.type_(catch_ty_id).span,
+            saw_throwable: false,
+        });
+        let try_ty = self.check_block(ast, try_block, Some(&result));
+        let frame = self.catch_frames.pop().expect("frame pushed above");
+        self.unify(&result, &try_ty, try_block.span);
+        if !frame.saw_throwable {
+            self.emit(
+                ErrCode::TryPure,
+                span,
+                "this `try` block contains no throwable effect (a `throws` call, an `await` of a throwing async function, or a `?`); there is nothing for the `catch` to handle".to_string(),
+            );
+        }
+        // The catch block: bind the typed error, check against the same result
+        // type. Not fenced — a throwable call here colors the enclosing function.
+        self.push_scope();
+        self.bind(binder, catch_ty);
+        let catch_block_ty = self.check_block(ast, catch_block, Some(&result));
+        self.pop_scope();
+        self.unify(&result, &catch_block_ty, catch_block.span);
+        result
+    }
+
     /// `await e`: legal only inside `async`. Unwraps `Promise<U>`; an
     /// async-`throws` callee reifies into `Result<U, E>` unless the caller
-    /// shares the color (then it propagates).
+    /// shares the color (then it propagates) or an enclosing `try`/`catch`
+    /// frame handles it (then the plain payload flows and the catch receives
+    /// the rejection).
     fn infer_await(&mut self, ast: &Ast, node: ExprId, inner: ExprId, span: Span) -> Ty {
         if !self.is_async && self.in_try == 0 {
             self.emit(
@@ -2504,7 +2661,20 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         let payload = self.unwrap_promise(&inner_ty);
         let (result, reified) = match &callee_throws {
             Some(er) if callee_async => {
-                if self.throws_matches(er) {
+                // Inside a `try { } catch (e: T) { }` block, the awaited
+                // rejection is handled by the catch: register the throwable
+                // against the frame (E must equal T, else `E-CATCH-TYPE`) and
+                // yield the plain payload — at runtime the rejection arrives as
+                // a thrown `FlintRaise` inside the native try, so the emitted
+                // fence already routes it to the catch. A still-unresolved
+                // error type stays permissive (same rule as call coloring),
+                // and a legacy `try` operand keeps its own discharge.
+                let er_z = self.zexp(er);
+                let concrete = !matches!(er_z, Ty::Var(_) | Ty::Error);
+                let frame_handled = concrete
+                    && self.in_try == 0
+                    && self.catch_frame_discharge(er, span, "awaiting this call re-raises");
+                if frame_handled || self.throws_matches(er) {
                     (payload, false)
                 } else {
                     let e = self.zexp(er);
@@ -2571,6 +2741,12 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         // targets the lambda's OWN return type, never the enclosing function.
         let lam_ret = ret_expected.clone().unwrap_or_else(|| self.fresh());
         self.boundaries.push(Boundary::Lambda(lam_ret.clone()));
+        // A lambda is ALSO a hard `throws` boundary: an enclosing `try`/`catch`
+        // does NOT reach into a nested lambda body (a throwable call there is
+        // E-THROWS-CTX against the lambda's own — uncolored — signature). Fence
+        // the try state off for the duration of the body, restoring after.
+        let saved_in_try = std::mem::take(&mut self.in_try);
+        let saved_catch = std::mem::take(&mut self.catch_frames);
         let body_ty = match &ret_expected {
             Some(r) => {
                 self.check(ast, body, r);
@@ -2578,6 +2754,8 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
             None => self.infer(ast, body),
         };
+        self.in_try = saved_in_try;
+        self.catch_frames = saved_catch;
         self.boundaries.pop();
         self.pop_scope();
         let ft = Ty::Fn {

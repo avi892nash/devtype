@@ -426,6 +426,7 @@ impl<'a> Printer<'a> {
                 assoc,
                 prec,
                 function,
+                has_hole,
                 op,
             } => {
                 self.push(match assoc {
@@ -438,6 +439,9 @@ impl<'a> Printer<'a> {
                 self.push(" ");
                 let f = self.sym(*function);
                 self.push(&f);
+                if *has_hole {
+                    self.push("(_, ...)");
+                }
                 self.push(" as ");
                 let o = self.sym(*op);
                 self.push(&o);
@@ -824,6 +828,10 @@ impl<'a> Printer<'a> {
         match kind {
             ExprKind::Lit(l) => self.write_lit(&l),
             ExprKind::InterpStr(parts) => self.write_interp(&parts),
+            // A backtick template stores its literal runs delimiter-inclusive
+            // (backtick to `${`, `}` to backtick), so the interp writer
+            // reconstructs the source verbatim.
+            ExprKind::Template(parts) => self.write_interp(&parts),
             ExprKind::Ident(s) => {
                 let t = self.sym(s);
                 self.push(&t);
@@ -982,6 +990,22 @@ impl<'a> Printer<'a> {
                 self.push("try ");
                 self.write_expr_prec(e, PREC_POSTFIX);
             }
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_ty,
+                catch_block,
+            } => {
+                self.push("try ");
+                self.write_block(&try_block);
+                self.push(" catch (");
+                let b = self.sym(binder);
+                self.push(&b);
+                self.push(": ");
+                self.write_type(catch_ty);
+                self.push(") ");
+                self.write_block(&catch_block);
+            }
             ExprKind::Await(e) => {
                 self.push("await ");
                 self.write_expr_prec(e, PREC_POSTFIX);
@@ -1125,29 +1149,27 @@ impl<'a> Printer<'a> {
     }
 
     fn write_lambda(&mut self, params: &[LambdaParam], body: ExprId) {
-        if params.is_empty() {
-            self.push("||");
-        } else {
-            self.push("|");
-            for (i, p) in params.iter().enumerate() {
-                if i > 0 {
-                    self.push(", ");
-                }
-                match p.name {
-                    Some(n) => {
-                        let t = self.sym(n);
-                        self.push(&t);
-                    }
-                    None => self.push("_"),
-                }
-                if let Some(t) = p.ty {
-                    self.push(": ");
-                    self.write_type(t);
-                }
+        // Prints the NEW JS arrow form `(a, b) => body` (revision 2026-07-08),
+        // even for lambdas that were written with the old `|a, b|` surface —
+        // both parse to the same node.
+        self.push("(");
+        for (i, p) in params.iter().enumerate() {
+            if i > 0 {
+                self.push(", ");
             }
-            self.push("|");
+            match p.name {
+                Some(n) => {
+                    let t = self.sym(n);
+                    self.push(&t);
+                }
+                None => self.push("_"),
+            }
+            if let Some(t) = p.ty {
+                self.push(": ");
+                self.write_type(t);
+            }
         }
-        self.push(" ");
+        self.push(") => ");
         if let ExprKind::Block(b) = &self.ast.expr(body).kind {
             let b = b.clone();
             self.write_block(&b);

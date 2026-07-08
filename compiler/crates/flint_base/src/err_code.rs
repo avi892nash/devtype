@@ -80,6 +80,10 @@ pub enum ErrCode {
     ThrowsCtx,
     /// `try` applied to a non-throwing operand. `docs/monads-and-effects.md`.
     TryPure,
+    /// A `try { } catch (e: T) { }` whose catch type `T` does not equal the
+    /// error type of a throwable call inside the try block (after alias
+    /// expansion, no widening). `docs/proposals/generalized-effects.md` §1, §5.
+    CatchType,
     /// `?` used outside a context that admits it. `docs/monads-and-effects.md`
     /// (`?` propagation rules).
     QMarkCtx,
@@ -242,6 +246,7 @@ impl ErrCode {
         ErrCode::PrivateField,
         ErrCode::ThrowsCtx,
         ErrCode::TryPure,
+        ErrCode::CatchType,
         ErrCode::QMarkCtx,
         ErrCode::QMarkType,
         ErrCode::DoAmbig,
@@ -303,6 +308,7 @@ impl ErrCode {
             ErrCode::PrivateField => "E-PRIVATE-FIELD",
             ErrCode::ThrowsCtx => "E-THROWS-CTX",
             ErrCode::TryPure => "E-TRY-PURE",
+            ErrCode::CatchType => "E-CATCH-TYPE",
             ErrCode::QMarkCtx => "E-QMARK-CTX",
             ErrCode::QMarkType => "E-QMARK-TYPE",
             ErrCode::DoAmbig => "E-DO-AMBIG",
@@ -375,6 +381,7 @@ impl ErrCode {
             | ErrCode::PrivateField
             | ErrCode::ThrowsCtx
             | ErrCode::TryPure
+            | ErrCode::CatchType
             | ErrCode::QMarkCtx
             | ErrCode::QMarkType
             | ErrCode::DoAmbig

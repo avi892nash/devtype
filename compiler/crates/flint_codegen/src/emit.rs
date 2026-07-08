@@ -808,11 +808,50 @@ impl<'a> Emitter<'a> {
             ExprKind::Do { stmts, trailing } => {
                 self.emit_do_tail(s, e, stmts, *trailing, out, ind);
             }
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_block,
+                ..
+            } => self.emit_trycatch_tail(s, try_block, *binder, catch_block, out, ind),
             _ => {
                 let v = self.lower_val(s, e, out, ind);
                 push(out, ind, &format!("return {v};"));
             }
         }
+    }
+
+    /// Emit a `try { } catch (e: T) { }` block-expression as a native JS
+    /// try/catch, each block ending in a tail `return`
+    /// (`docs/proposals/generalized-effects.md` §2). The catch guards on
+    /// `FlintRaise` so panics (`!`) and foreign junk re-propagate; the typed
+    /// value is unwrapped into the declared binder.
+    fn emit_trycatch_tail(
+        &self,
+        s: Src,
+        try_block: &Block,
+        binder: Symbol,
+        catch_block: &Block,
+        out: &mut Vec<String>,
+        ind: usize,
+    ) {
+        self.use_runtime("FlintRaise");
+        let caught = self.fresh();
+        push(out, ind, "try {");
+        self.emit_block_tail(s, try_block, out, ind + 1);
+        push(out, ind, &format!("}} catch ({caught}) {{"));
+        push(
+            out,
+            ind + 1,
+            &format!("if (!({caught} instanceof FlintRaise)) throw {caught};"),
+        );
+        push(
+            out,
+            ind + 1,
+            &format!("const {} = {caught}.value;", js_ident(&self.sym(binder))),
+        );
+        self.emit_block_tail(s, catch_block, out, ind + 1);
+        push(out, ind, "}");
     }
 
     fn emit_stmt(&self, s: Src, st: &Stmt, out: &mut Vec<String>, ind: usize) {
@@ -1203,6 +1242,7 @@ impl<'a> Emitter<'a> {
         match &s.ast.expr(e).kind {
             ExprKind::Lit(_) => self.lit(s, e),
             ExprKind::InterpStr(parts) => self.interp(s, parts),
+            ExprKind::Template(parts) => self.template(s, parts),
             ExprKind::Ident(sym) => self.ident(s, e, *sym),
             ExprKind::Ctor { path, .. } => self.ctor_value(s, e, path),
             ExprKind::Binary { op, lhs, rhs } => self.binary(s, e, *op, *lhs, *rhs),
@@ -1244,6 +1284,18 @@ impl<'a> Emitter<'a> {
             ExprKind::Block(b) => {
                 let mut lines = Vec::new();
                 self.emit_block_tail(s, b, &mut lines, 1);
+                self.iife(&lines)
+            }
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_block,
+                ..
+            } => {
+                // Value position: statement-ify into an IIFE whose try/catch
+                // blocks each `return` their result (as `if`/`match` do).
+                let mut lines = Vec::new();
+                self.emit_trycatch_tail(s, try_block, *binder, catch_block, &mut lines, 1);
                 self.iife(&lines)
             }
             ExprKind::Lambda { params, body } => {
@@ -1313,6 +1365,25 @@ impl<'a> Emitter<'a> {
             }
         }
         out.push('`');
+        out
+    }
+
+    /// A backtick template literal is byte-identical JS: its literal runs are
+    /// stored delimiter-inclusive exactly as written (backtick…`${`, `}`…`${`,
+    /// `}`…backtick), so concatenating them verbatim with the COMPILED
+    /// interpolated expressions reproduces the source template as a valid JS
+    /// template literal. Flint's shared escapes (`\n \r \t \0 \\ \" \' \\` \$
+    /// \u{H+}`) are all valid JS template escapes with identical meaning, and
+    /// `\$` suppresses interpolation in JS templates just as in the source, so
+    /// no re-encoding is needed.
+    fn template(&self, s: Src, parts: &[StrPart]) -> String {
+        let mut out = String::new();
+        for part in parts {
+            match part {
+                StrPart::Str(sym) => out.push_str(&self.sym(*sym)),
+                StrPart::Expr(e) => out.push_str(&self.expr(s, *e)),
+            }
+        }
         out
     }
 
@@ -2380,12 +2451,17 @@ fn push(out: &mut Vec<String>, ind: usize, s: &str) {
 }
 
 /// Whether a subtree contains an effect construct that requires
-/// statement-oriented lowering (`?`, `try`, `await`, `do`, `pure`, `import(P)`),
-/// so a value position must route through `lower_val`.
+/// statement-oriented lowering (`?`, `try`, `try/catch`, `await`, `do`,
+/// `pure`, `import(P)`), so a value position must route through `lower_val`.
+/// `TryCatch` lowers to a native try/catch statement (an IIFE in value
+/// position), so it belongs on this list like the other statement-shaped
+/// constructs; `lower_val` has no shallow carrier for it and reaches it via
+/// the [`Emitter::expr`] fallback, which produces the IIFE.
 fn has_effect(s: Src, e: ExprId) -> bool {
     match &s.ast.expr(e).kind {
         ExprKind::Try(_)
         | ExprKind::TryExpr(_)
+        | ExprKind::TryCatch { .. }
         | ExprKind::Await(_)
         | ExprKind::Pure(_)
         | ExprKind::Do { .. }

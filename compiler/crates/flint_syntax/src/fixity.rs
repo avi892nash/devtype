@@ -52,6 +52,14 @@ pub struct OpInfo {
     pub assoc: Assoc,
     pub prec: u8,
     pub function: Symbol,
+    /// Whether the alias declared a hole marker `(_, ...)` (grammar
+    /// `HoleMarker`). When set, a chain link `a OP rhs` lowers by SPLICING the
+    /// left operand into the right-hand call's first argument slot:
+    /// `a OP f(x, y)` → `f(a, x, y)`. A non-call right operand falls back to the
+    /// ordinary binary application `function(a, rhs)`. This is general library
+    /// machinery: the rewrite keys off this flag, never off any specific
+    /// `DefId`.
+    pub has_hole: bool,
 }
 
 /// The in-scope fixity environment: operator symbol → its [`OpInfo`].
@@ -221,9 +229,34 @@ impl Reassoc<'_> {
         lhs
     }
 
-    /// Build the two-argument call `function(lhs, rhs)` for an operator link,
-    /// spanning from the lhs through the rhs.
+    /// Build the call for an operator link, spanning from the lhs through the
+    /// rhs. Normally the two-argument `function(lhs, rhs)`; for a hole-marker
+    /// operator (grammar `HoleMarker`) whose right operand is itself a call
+    /// `f(x, y)`, the left operand is spliced as that call's first argument:
+    /// `f(lhs, x, y)`.
     fn make_call(&mut self, op: ChainOp, lhs: ExprId, rhs: ExprId) -> ExprId {
+        let span = self.ast.expr(lhs).span.to(self.ast.expr(rhs).span);
+        // Hole-marker splice: `a OP f(x, y)` → `f(a, x, y)`. Only when the alias
+        // declared `(_, ...)` AND the right operand is a call. A non-call right
+        // operand falls through to ordinary binary application below.
+        if op.info.map(|i| i.has_hole).unwrap_or(false) {
+            if let ExprKind::Call {
+                callee: inner_callee,
+                args: inner_args,
+            } = self.ast.expr(rhs).kind.clone()
+            {
+                let mut args = Vec::with_capacity(inner_args.len() + 1);
+                args.push(lhs);
+                args.extend(inner_args);
+                return self.ast.push_expr(Expr {
+                    kind: ExprKind::Call {
+                        callee: inner_callee,
+                        args,
+                    },
+                    span,
+                });
+            }
+        }
         let fn_sym = op.info.map(|i| i.function).unwrap_or(op.sym);
         // The callee is a reference to the aliased function, spanned at the
         // operator token (its syntactic origin).
@@ -231,7 +264,6 @@ impl Reassoc<'_> {
             kind: ExprKind::Ident(fn_sym),
             span: op.span,
         });
-        let span = self.ast.expr(lhs).span.to(self.ast.expr(rhs).span);
         self.ast.push_expr(Expr {
             kind: ExprKind::Call {
                 callee,

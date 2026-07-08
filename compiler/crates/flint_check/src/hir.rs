@@ -133,8 +133,12 @@ pub enum QMarkTarget {
     DoBlock,
     /// C8 — the enclosing `LambdaExpr` returns the `Err`/`None`.
     Lambda,
-    /// C9 — inside a `throws E` function, unwrap `Ok` or `throw` the `Err` into
-    /// the typed channel.
+    /// C9 — unwrap `Ok` or `throw` the `Err` into the typed channel. Two forms
+    /// key the same lowering: inside a `throws E` function (the function-color
+    /// form, `E` propagates to the caller), or inside a `try { } catch (e: E)`
+    /// block (the catch-frame form, ruling 2026-07-08 — the thrown `FlintRaise`
+    /// lands in the enclosing catch, so it is legal even in an otherwise
+    /// uncolored function).
     Throw,
 }
 

@@ -379,6 +379,126 @@ fn lambda_block_body() {
     );
 }
 
+// ---- JS arrow lambdas (revision 2026-07-08) -------------------------------
+// The new surface parses to the SAME `lambda` node as the old `|a, b|` form.
+
+#[test]
+fn arrow_lambda_one_param() {
+    assert_eq!(
+        expr_shape("(x) => x + 1"),
+        "(lambda (x) (+ (id x) (int 1)))"
+    );
+}
+
+#[test]
+fn arrow_lambda_multi_param_typed() {
+    assert_eq!(
+        expr_shape("(acc, s: Int) => acc + s"),
+        "(lambda (acc s: (app Int)) (+ (id acc) (id s)))"
+    );
+}
+
+#[test]
+fn arrow_lambda_nullary() {
+    // `() => e` is a nullary lambda, NOT a unit literal followed by `=>`.
+    assert_eq!(expr_shape("() => 42"), "(lambda () (int 42))");
+}
+
+#[test]
+fn arrow_lambda_wildcard_param() {
+    assert_eq!(expr_shape("(_, x) => x"), "(lambda (_ x) (id x))");
+}
+
+#[test]
+fn arrow_lambda_block_body() {
+    assert_eq!(
+        expr_shape("(n) => { n }"),
+        "(lambda (n) (block (result (id n))))"
+    );
+}
+
+#[test]
+fn arrow_lambda_as_call_arg() {
+    // The cover grammar must not disturb ordinary parenthesized args around it.
+    assert_eq!(
+        expr_shape("fold(0, (acc, s) => acc + s)"),
+        "(call (id fold) (int 0) (lambda (acc s) (+ (id acc) (id s))))"
+    );
+}
+
+#[test]
+fn unit_literal_still_parses() {
+    // `()` NOT followed by `=>` stays a unit literal.
+    assert_eq!(expr_shape("f(())"), "(call (id f) (unit))");
+}
+
+#[test]
+fn paren_expr_still_parses() {
+    // `(a)` NOT followed by `=>` stays a parenthesized expression.
+    assert_eq!(
+        expr_shape("(a + b) * c"),
+        "(* (paren (+ (id a) (id b))) (id c))"
+    );
+}
+
+#[test]
+fn match_arm_fat_arrow_unaffected_by_lambda_cover() {
+    // A `(a, b)` pattern arm keeps its own `=>`; the cover grammar never sees
+    // it (a MatchArm parses a Pattern, not an expression).
+    assert_eq!(
+        expr_shape("match x { (a, b) => a }"),
+        "(match (id x) (arm (tuppat (bind a) (bind b)) => (id a)))"
+    );
+}
+
+#[test]
+fn neg_arrow_lambda_bad_param() {
+    // A non-Ident/`_` element in the cover-grammar param list is a targeted
+    // parse error.
+    let n = expr_diags("(1) => x");
+    assert!(n >= 1, "expected a diagnostic for a non-ident arrow param");
+}
+
+// ---- backtick template strings (revision 2026-07-08) ----------------------
+
+#[test]
+fn template_plain_shape() {
+    // A backtick template with no interpolation is one literal run (delimiters
+    // included), under the `template` node.
+    assert_eq!(expr_shape("`abc`"), "(template (str \"`abc`\"))");
+}
+
+#[test]
+fn template_interpolation_shape() {
+    assert_eq!(
+        expr_shape("`a ${x + 1} b`"),
+        "(template (str \"`a ${\") (+ (id x) (int 1)) (str \"} b`\"))"
+    );
+}
+
+// ---- try/catch block-expression (revision 2026-07-08) ---------------------
+
+#[test]
+fn trycatch_shape() {
+    assert_eq!(
+        expr_shape("try {\n  f()\n} catch (e: String) {\n  0\n}"),
+        "(try-catch (block (result (call (id f)))) \
+(catch e: (app String) (block (result (int 0)))))"
+    );
+}
+
+#[test]
+fn try_expr_still_parses() {
+    // Old `try expr` operand form: `try` NOT followed by `{` stays a TryExpr.
+    assert_eq!(expr_shape("try f()"), "(try (call (id f)))");
+}
+
+#[test]
+fn neg_trycatch_missing_catch() {
+    let n = expr_diags("try {\n  f()\n}");
+    assert!(n >= 1, "expected a diagnostic for try block without catch");
+}
+
 // ==========================================================================
 // interpolation, dyn import
 // ==========================================================================

@@ -1219,6 +1219,16 @@ impl<'a> Parser<'a> {
                 }))
             }
             TokenKind::StrBegin => self.parse_interp_string(),
+            TokenKind::TemplateStr => {
+                // A backtick template with no interpolation: one literal run.
+                let tok = self.bump();
+                let parts = vec![StrPart::Str(self.slice_sym(tok.span))];
+                Ok(self.ast.push_expr(Expr {
+                    kind: ExprKind::Template(parts),
+                    span: tok.span,
+                }))
+            }
+            TokenKind::TemplateBegin => self.parse_template_string(),
 
             // Names --------------------------------------------------------
             TokenKind::Ident => {
@@ -1231,7 +1241,12 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Upper => self.parse_ctor_expr(),
 
-            // Grouping / tuple / unit --------------------------------------
+            // Grouping / tuple / unit / arrow lambda -----------------------
+            // JS arrow lambda (revision 2026-07-08): a `(` whose matching `)`
+            // is followed by `=>` is a lambda parameter list, not a
+            // parenthesized/tuple/unit expression (the TS cover grammar). The
+            // one-token lookahead to the matching `)` keeps this decision LL.
+            TokenKind::LParen if self.paren_is_arrow_lambda() => self.parse_arrow_lambda(),
             TokenKind::LParen => self.parse_paren_or_tuple_or_unit(),
 
             // Record literal, array ----------------------------------------
@@ -1715,6 +1730,12 @@ impl<'a> Parser<'a> {
     /// primary with await-style postfixes only (no trailing `?`/`!`).
     fn parse_try_expr(&mut self) -> PResult<ExprId> {
         let start = self.expect(TokenKind::Try, "`try`")?.span;
+        // Dispatch (revision 2026-07-08): a `{` immediately after `try` commits
+        // to the block-expression `TryCatchExpr`; anything else is the old
+        // `TryExpr` operand form. One-token, LL(1).
+        if self.at(TokenKind::LBrace) {
+            return self.parse_try_catch(start);
+        }
         // TryExpr = "try" (AwaitExpr | TryOperand). The operand is either a
         // full `await ...` expression or a primary with await-style postfixes
         // (no trailing `?`/`!`). Either way, a trailing `?`/`!` after the whole
@@ -1732,6 +1753,30 @@ impl<'a> Parser<'a> {
         let span = start.to(self.ast.expr(operand).span);
         Ok(self.ast.push_expr(Expr {
             kind: ExprKind::TryExpr(operand),
+            span,
+        }))
+    }
+
+    /// grammar `TryCatchExpr = "try" Block "catch" "(" Ident ":" Type ")" Block`
+    /// (revision 2026-07-08). The leading `try` has already been consumed; the
+    /// caller committed to this form on seeing `{`.
+    fn parse_try_catch(&mut self, start: Span) -> PResult<ExprId> {
+        let try_block = self.parse_block()?;
+        self.expect(TokenKind::Catch, "`catch` after the `try` block")?;
+        self.expect(TokenKind::LParen, "`(` to open the catch binder")?;
+        let binder = self.expect_ident("the catch binder name")?;
+        self.expect(TokenKind::Colon, "`:` before the catch error type")?;
+        let catch_ty = self.parse_type()?;
+        self.expect(TokenKind::RParen, "`)` to close the catch binder")?;
+        let catch_block = self.parse_block()?;
+        let span = start.to(catch_block.span);
+        Ok(self.ast.push_expr(Expr {
+            kind: ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_ty,
+                catch_block,
+            },
             span,
         }))
     }
@@ -1827,6 +1872,59 @@ impl<'a> Parser<'a> {
         self.parse_lambda_body(start, params)
     }
 
+    /// Scan from a `(` at the cursor to its matching `)`, returning whether that
+    /// `)` is immediately followed by `=>` — the cover-grammar signal that the
+    /// paren group is a lambda parameter list (grammar `LambdaExpr`,
+    /// revision 2026-07-08). Only `()`/`[]`/`{}` nesting affects the balance;
+    /// `<`/`>` never do (they are comparison ops / type delimiters, not
+    /// structural to paren matching). This is pure lookahead — no tokens are
+    /// consumed and no diagnostics are emitted.
+    fn paren_is_arrow_lambda(&self) -> bool {
+        debug_assert!(self.at(TokenKind::LParen));
+        let mut depth: i32 = 0;
+        let mut i = self.pos;
+        while i < self.tokens.len() {
+            match self.tokens[i].kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.tokens.get(i + 1).map_or(TokenKind::Eof, |t| t.kind)
+                            == TokenKind::FatArrow;
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// grammar `LambdaExpr = "(" LambdaParams? ")" "=>" (Expr | Block)` — the JS
+    /// arrow form (revision 2026-07-08). The caller has already confirmed via
+    /// [`Self::paren_is_arrow_lambda`] that a `=>` follows the matching `)`, so
+    /// the paren group is parsed directly as a parameter list (each element an
+    /// `Ident`/`_` with an optional `: Type` — [`Self::parse_lambda_param`]
+    /// gives a targeted error otherwise). Reuses the existing lambda AST node.
+    fn parse_arrow_lambda(&mut self) -> PResult<ExprId> {
+        let start = self.expect(TokenKind::LParen, "`(`")?.span;
+        let mut params = Vec::new();
+        if !self.at(TokenKind::RParen) {
+            params.push(self.parse_lambda_param()?);
+            while self.eat(TokenKind::Comma) {
+                // A trailing comma before `)` is not a parameter.
+                if self.at(TokenKind::RParen) {
+                    break;
+                }
+                params.push(self.parse_lambda_param()?);
+            }
+        }
+        self.expect(TokenKind::RParen, "`)` to close lambda parameters")?;
+        self.expect(TokenKind::FatArrow, "`=>` in lambda")?;
+        self.parse_lambda_body(start, params)
+    }
+
     /// The empty-param lambda `|| body`: the `||` lexed as a single OpSym, so
     /// we consume that OpSym in place of the two `|` delimiters (documented
     /// choice — see module docs / grammar Lambda note).
@@ -1913,6 +2011,41 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(
                         self.err_here("expected string continuation or end of interpolation")
+                    );
+                }
+            }
+        }
+    }
+
+    /// grammar interpolated `TemplateLit`:
+    /// `TemplateBegin (expr TemplateMid)* expr TemplateEnd`.
+    fn parse_template_string(&mut self) -> PResult<ExprId> {
+        let start = self.span_here();
+        let mut parts = Vec::new();
+
+        let begin = self.bump(); // TemplateBegin
+        parts.push(StrPart::Str(self.slice_sym(begin.span)));
+
+        loop {
+            let e = self.parse_expr_allow_struct()?;
+            parts.push(StrPart::Expr(e));
+            match self.peek_kind() {
+                TokenKind::TemplateMid => {
+                    let mid = self.bump();
+                    parts.push(StrPart::Str(self.slice_sym(mid.span)));
+                }
+                TokenKind::TemplateEnd => {
+                    let end = self.bump();
+                    parts.push(StrPart::Str(self.slice_sym(end.span)));
+                    let span = start.to(end.span);
+                    return Ok(self.ast.push_expr(Expr {
+                        kind: ExprKind::Template(parts),
+                        span,
+                    }));
+                }
+                _ => {
+                    return Err(
+                        self.err_here("expected template continuation or end of interpolation")
                     );
                 }
             }
@@ -2808,6 +2941,19 @@ impl<'a> Parser<'a> {
             );
         }
         let function = self.expect_ident("the aliased function name")?;
+        // grammar `FixityTarget = Ident HoleMarker?`,
+        // `HoleMarker = "(" "_" "," "..." ")"`. The hole marker states that the
+        // left operand splices into the RHS call's first argument slot.
+        let has_hole = if self.at(TokenKind::LParen) {
+            self.bump(); // `(`
+            self.expect(TokenKind::Underscore, "`_` in fixity hole marker")?;
+            self.expect(TokenKind::Comma, "`,` in fixity hole marker")?;
+            self.expect(TokenKind::DotDotDot, "`...` in fixity hole marker")?;
+            self.expect(TokenKind::RParen, "`)` to close fixity hole marker")?;
+            true
+        } else {
+            false
+        };
         self.expect(TokenKind::As, "`as` in fixity declaration")?;
         if !self.at(TokenKind::OpSym) {
             return Err(self.err_here("fixity declaration must define an operator symbol"));
@@ -2818,6 +2964,7 @@ impl<'a> Parser<'a> {
             assoc,
             prec,
             function,
+            has_hole,
             op,
         })
     }
@@ -3197,6 +3344,7 @@ fn structural_op_kind(run: &str) -> Option<TokenKind> {
         "<-" => TokenKind::LArrow,
         "=>" => TokenKind::FatArrow,
         ".." => TokenKind::DotDot,
+        "..." => TokenKind::DotDotDot,
         "|" => TokenKind::Pipe,
         "?" => TokenKind::Question,
         "!" => TokenKind::Bang,

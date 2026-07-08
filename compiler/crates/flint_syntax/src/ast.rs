@@ -397,6 +397,13 @@ pub enum ExprKind {
     Lit(Lit),
     /// An interpolated string `"a ${x} b"`.
     InterpStr(Vec<StrPart>),
+    /// A backtick template literal `` `a ${x} b` `` (grammar `TemplateLit`).
+    /// Like [`ExprKind::InterpStr`] it interleaves literal text runs with
+    /// interpolated `${expr}`s, but the literal runs carry the raw source text
+    /// (delimiters included) and the emitter reproduces them byte-for-byte as a
+    /// JS template literal. A template with no interpolation is a single
+    /// [`StrPart::Str`] part.
+    Template(Vec<StrPart>),
     /// A lowercase identifier reference (grammar `Ident`).
     Ident(Symbol),
     /// A dotted `Upper` path used as a value: a variant/constructor reference,
@@ -467,6 +474,15 @@ pub enum ExprKind {
     Pure(ExprId),
     /// `try operand`.
     TryExpr(ExprId),
+    /// `try { .. } catch (e: T) { .. }` — the typed-exception handling block
+    /// (grammar `TryCatchExpr`). Both blocks produce the same type (like
+    /// `if`/`else`); the `catch` binds `binder: catch_ty` inside its block.
+    TryCatch {
+        try_block: Block,
+        binder: Symbol,
+        catch_ty: TypeId,
+        catch_block: Block,
+    },
     /// `await operand`.
     Await(ExprId),
     /// A lambda `|params| body`.
@@ -652,13 +668,18 @@ pub enum DeclKind {
     Foreign(ForeignDecl),
     /// `derive impl Upper<Upper>` (grammar `DeriveDecl`).
     Derive { trait_name: Symbol, ty_name: Symbol },
-    /// `(infixl|infixr|infix) IntLit Ident as OpSym` (grammar `FixityDecl`).
+    /// `(infixl|infixr|infix) IntLit FixityTarget as OpSym` (grammar
+    /// `FixityDecl`).
     Fixity {
         assoc: FixityAssoc,
         /// The precedence digits' source text, interned (0..9).
         prec: Symbol,
-        /// The aliased function name.
+        /// The aliased function name (the `FixityTarget` ident).
         function: Symbol,
+        /// Whether the target carried a hole marker `(_, ...)` (grammar
+        /// `HoleMarker`): the left operand splices into a right-hand call's
+        /// first argument slot.
+        has_hole: bool,
         /// The operator symbol being defined.
         op: Symbol,
     },

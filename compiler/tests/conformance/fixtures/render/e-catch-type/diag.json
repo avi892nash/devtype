@@ -1,0 +1,16 @@
+{
+  "code": "E-CATCH-TYPE",
+  "message": "this call throws `DecodeError`, but the enclosing `catch` binds `ParseError`; the error types must match exactly (no widening)",
+  "source": "input.flint",
+  "display": "examples/app/Fail.flint",
+  "primary": { "start": 117, "end": 125 },
+  "labels": [
+    { "start": 140, "end": 150, "message": "the catch binds `ParseError` here" }
+  ],
+  "notes": [
+    "a try/catch catches exactly one error type; `throws E` is not widened"
+  ],
+  "helps": [
+    "change the catch to `catch (e: DecodeError)`, or convert with `.mapErr` inside the try"
+  ]
+}

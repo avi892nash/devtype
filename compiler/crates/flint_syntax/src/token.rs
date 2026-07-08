@@ -14,7 +14,7 @@ use flint_base::{Span, Symbol};
 
 /// The lexical category of a token.
 ///
-/// This enum covers the entire Flint grammar's terminal vocabulary: the 32
+/// This enum covers the entire Flint grammar's terminal vocabulary: the 33
 /// reserved keywords, every structural/punctuation token, the literal forms,
 /// identifiers, operator symbols, the wildcard [`TokenKind::Underscore`],
 /// string-interpolation pieces, and the two sentinel kinds
@@ -27,7 +27,7 @@ use flint_base::{Span, Symbol};
 /// text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
-    // ---- Reserved keywords (32) ----------------------------------------
+    // ---- Reserved keywords (33) ----------------------------------------
     Module,
     Import,
     As,
@@ -40,6 +40,7 @@ pub enum TokenKind {
     Async,
     Throws,
     Try,
+    Catch,
     Let,
     Return,
     For,
@@ -72,6 +73,8 @@ pub enum TokenKind {
     FatArrow,
     /// `..` (record spread / rest)
     DotDot,
+    /// `...` (hole marker in a `FixityDecl` target)
+    DotDotDot,
     /// `|` (lambda delimiter / row tail)
     Pipe,
     /// `?`
@@ -163,6 +166,20 @@ pub enum TokenKind {
     /// the last interpolation's closing `}` through the closing `"` (both
     /// included) — the `} b"` of `"a ${x} b"`.
     StrEnd,
+    /// A complete backtick template literal with no interpolation, backtick to
+    /// backtick: the whole `` `abc` `` (delimiters included).
+    TemplateStr,
+    /// The opening piece of an interpolated backtick template. **Delimiter-
+    /// inclusive**: from the opening `` ` `` through the first `${` — the
+    /// `` `a ${`` of `` `a ${x} b` ``.
+    TemplateBegin,
+    /// A middle piece of an interpolated backtick template. **Delimiter-
+    /// inclusive**: the `}${` (or `} ${`) between two interpolations.
+    TemplateMid,
+    /// The final piece of an interpolated backtick template. **Delimiter-
+    /// inclusive**: from the last interpolation's closing `}` through the
+    /// closing `` ` `` — the `` } b` `` of `` `a ${x} b` ``.
+    TemplateEnd,
 
     // ---- Sentinels -----------------------------------------------------
     /// A lexing error was recovered from at this span (a diagnostic was also
@@ -202,6 +219,7 @@ impl TokenKind {
             "async" => TokenKind::Async,
             "throws" => TokenKind::Throws,
             "try" => TokenKind::Try,
+            "catch" => TokenKind::Catch,
             "let" => TokenKind::Let,
             "return" => TokenKind::Return,
             "for" => TokenKind::For,
@@ -241,6 +259,7 @@ impl TokenKind {
             TokenKind::Async => "Async",
             TokenKind::Throws => "Throws",
             TokenKind::Try => "Try",
+            TokenKind::Catch => "Catch",
             TokenKind::Let => "Let",
             TokenKind::Return => "Return",
             TokenKind::For => "For",
@@ -266,6 +285,7 @@ impl TokenKind {
             TokenKind::LArrow => "LArrow",
             TokenKind::FatArrow => "FatArrow",
             TokenKind::DotDot => "DotDot",
+            TokenKind::DotDotDot => "DotDotDot",
             TokenKind::Pipe => "Pipe",
             TokenKind::Question => "Question",
             TokenKind::Bang => "Bang",
@@ -302,6 +322,10 @@ impl TokenKind {
             TokenKind::StrBegin => "StrBegin",
             TokenKind::StrMid => "StrMid",
             TokenKind::StrEnd => "StrEnd",
+            TokenKind::TemplateStr => "TemplateStr",
+            TokenKind::TemplateBegin => "TemplateBegin",
+            TokenKind::TemplateMid => "TemplateMid",
+            TokenKind::TemplateEnd => "TemplateEnd",
             TokenKind::Error => "Error",
             TokenKind::Eof => "Eof",
         }

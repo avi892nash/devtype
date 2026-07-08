@@ -50,7 +50,8 @@ fn op_boundaries() {
         ("<>", &[TokenKind::OpSym]),
         ("..", &[TokenKind::DotDot]),
         (".", &[TokenKind::Dot]),
-        ("...", &[TokenKind::OpSym]),
+        // `...` is the hole-marker structural token (revision 2026-07-08).
+        ("...", &[TokenKind::DotDotDot]),
         ("++", &[TokenKind::PlusPlus]),
         ("+", &[TokenKind::Plus]),
         ("+++", &[TokenKind::OpSym]),
@@ -130,9 +131,12 @@ fn keyword_vs_ident() {
     // contextual keywords lex as Ident.
     assert_eq!(kinds("from"), &[TokenKind::Ident]);
     assert_eq!(kinds("with"), &[TokenKind::Ident]);
-    // all 32 reserved keywords.
+    // `catch` is reserved (revision 2026-07-08, TryCatchExpr).
+    assert_eq!(kinds("catch"), &[TokenKind::Catch]);
+    assert_eq!(kinds("catchAll"), &[TokenKind::Ident]);
+    // all 33 reserved keywords.
     let kw = "module import as type enum trait impl function foreign async \
-             throws try let return for in if else match do await derive and \
+             throws try catch let return for in if else match do await derive and \
              or not true false pure export infixl infixr infix";
     for k in kinds(kw) {
         assert!(
@@ -140,7 +144,7 @@ fn keyword_vs_ident() {
             "keyword lexed as identifier: {k:?}"
         );
     }
-    assert_eq!(kinds(kw).len(), 32, "expected 32 keyword tokens");
+    assert_eq!(kinds(kw).len(), 33, "expected 33 keyword tokens");
 }
 
 #[test]
@@ -234,6 +238,57 @@ fn plain_string() {
     assert_eq!(kinds(r#""""#), &[TokenKind::StrLit]);
     assert_eq!(kinds(r#""a\n\t\"b""#), &[TokenKind::StrLit]);
     assert_eq!(kinds(r#""\u{263A}""#), &[TokenKind::StrLit]);
+}
+
+#[test]
+fn backtick_template_plain() {
+    // A backtick template with no interpolation is one `TemplateStr` token,
+    // delimiters included (revision 2026-07-08).
+    assert_eq!(kinds("`abc`"), &[TokenKind::TemplateStr]);
+    assert_eq!(kinds("``"), &[TokenKind::TemplateStr]);
+    // Template escapes include the backtick and `$`; plain `"` needs no escape.
+    assert_eq!(kinds(r#"`a\n\`\$\u{263A}"`"#), &[TokenKind::TemplateStr]);
+    assert_eq!(texts("`abc`"), &["`abc`"]);
+}
+
+#[test]
+fn backtick_template_interpolation() {
+    // `a ${x} b` -> Begin id End, delimiter-inclusive.
+    let src = "`a ${x} b`";
+    assert_eq!(
+        kinds(src),
+        &[
+            TokenKind::TemplateBegin,
+            TokenKind::Ident,
+            TokenKind::TemplateEnd,
+        ]
+    );
+    assert_eq!(texts(src), &["`a ${", "x", "} b`"]);
+}
+
+#[test]
+fn backtick_template_multi_interpolation() {
+    // `a ${x} ${y} z` -> Begin id Mid id End.
+    let src = "`a ${x} ${y} z`";
+    assert_eq!(
+        kinds(src),
+        &[
+            TokenKind::TemplateBegin,
+            TokenKind::Ident,
+            TokenKind::TemplateMid,
+            TokenKind::Ident,
+            TokenKind::TemplateEnd,
+        ]
+    );
+    assert_eq!(texts(src), &["`a ${", "x", "} ${", "y", "} z`"]);
+}
+
+#[test]
+fn backtick_template_escaped_dollar_suppresses_interp() {
+    // `\$` suppresses interpolation: no `${` scan, so the whole thing is one
+    // `TemplateStr` token.
+    let src = r#"`a \${x} b`"#;
+    assert_eq!(kinds(src), &[TokenKind::TemplateStr]);
 }
 
 #[test]

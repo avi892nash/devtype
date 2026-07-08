@@ -1,0 +1,10 @@
+error[E-CATCH-TYPE]: this call throws `DecodeError`, but the enclosing `catch` binds `ParseError`; the error types must match exactly (no widening)
+ --> examples/app/Fail.flint:7:5
+  |
+7 |     decode()
+  |     ^^^^^^^^
+8 |   } catch (e: ParseError) {
+  |               ---------- the catch binds `ParseError` here
+  |
+  = note: a try/catch catches exactly one error type; `throws E` is not widened
+  = help: change the catch to `catch (e: DecodeError)`, or convert with `.mapErr` inside the try

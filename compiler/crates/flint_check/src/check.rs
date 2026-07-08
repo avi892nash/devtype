@@ -1722,10 +1722,13 @@ impl<'a> TypeCk<'a> {
         }
         // (1) prelude `|>` (overridable by an import or a local decl below only
         // if they redefine `|>`, which no std module does).
+        // The prelude `|>` keeps its DefId-recognised check-time splice (see
+        // `is_applyto_callee`), so it declares NO hole marker here.
         env.entry(self.intern("|>")).or_insert(OpInfo {
             assoc: Assoc::Left,
             prec: 1,
             function: self.intern("applyTo"),
+            has_hole: false,
         });
         // (2) this module's own fixity decls (highest priority).
         self.collect_fixity(mid, false, &mut env);
@@ -1749,6 +1752,7 @@ impl<'a> TypeCk<'a> {
                 assoc,
                 prec,
                 function,
+                has_hole,
                 op,
             } = &decl.kind
             {
@@ -1765,6 +1769,7 @@ impl<'a> TypeCk<'a> {
                     assoc: a,
                     prec: p,
                     function: *function,
+                    has_hole: *has_hole,
                 };
                 if exported_only {
                     env.entry(*op).or_insert(info);

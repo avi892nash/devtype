@@ -1223,7 +1223,7 @@ fn push_children(kind: &ExprKind, stack: &mut Vec<ExprId>) {
         | ExprKind::DynImport(_)
         | ExprKind::Lambda { .. }
         | ExprKind::Error => {}
-        ExprKind::InterpStr(parts) => {
+        ExprKind::InterpStr(parts) | ExprKind::Template(parts) => {
             for p in parts {
                 if let StrPart::Expr(e) = p {
                     stack.push(*e);
@@ -1292,6 +1292,14 @@ fn push_children(kind: &ExprKind, stack: &mut Vec<ExprId>) {
                 push_do_stmt(s, stack);
             }
             stack.push(*trailing);
+        }
+        ExprKind::TryCatch {
+            try_block,
+            catch_block,
+            ..
+        } => {
+            push_block(try_block, stack);
+            push_block(catch_block, stack);
         }
         ExprKind::Block(b) => push_block(b, stack),
     }

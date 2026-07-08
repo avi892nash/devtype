@@ -104,9 +104,17 @@ fn print_do_block() {
 
 #[test]
 fn print_lambda() {
-    assert_prints("|x| x + 1", "|x| x + 1");
-    assert_prints("|| 42", "|| 42");
-    assert_prints("|acc, s: Int| acc + s", "|acc, s: Int| acc + s");
+    // The printer emits the NEW JS arrow form (revision 2026-07-08), even for
+    // lambdas written with the old `|a, b|` surface — both parse to the same
+    // node.
+    assert_prints("|x| x + 1", "(x) => x + 1");
+    assert_prints("|| 42", "() => 42");
+    assert_prints("|acc, s: Int| acc + s", "(acc, s: Int) => acc + s");
+    // The new arrow surface round-trips to itself.
+    assert_prints("(x) => x + 1", "(x) => x + 1");
+    assert_prints("() => 42", "() => 42");
+    assert_prints("(acc, s: Int) => acc + s", "(acc, s: Int) => acc + s");
+    assert_prints("(x: Int) => { x }", "(x: Int) => {\n  x\n}");
 }
 
 #[test]

@@ -60,11 +60,31 @@ fn has(codes: &[String], code: &str) -> bool {
     codes.iter().any(|c| c == code)
 }
 
+/// Like [`codes`] but returns the full diagnostics, for tests that assert the
+/// rich parts (labels / notes / helps) of an emission.
+fn diags(name: &str, src: &str) -> Vec<flint_base::Diagnostic> {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-fxd-{}-{}-{}",
+        name,
+        std::process::id(),
+        hash(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let _ = std::fs::remove_dir_all(&scratch);
+    ti.diags
+}
+
 /// The effect/match diagnostic codes M5 introduces — a positive fixture must
 /// emit none of them (nor a plain type mismatch).
 const EFFECT_CODES: &[&str] = &[
     "E-THROWS-CTX",
     "E-TRY-PURE",
+    "E-CATCH-TYPE",
     "E-QMARK-CTX",
     "E-QMARK-TYPE",
     "E-DO-AMBIG",
@@ -307,6 +327,220 @@ fn try_on_pure_operand() {
         export function pure1() -> Int = 0\n\
         export function caller() -> Int = try pure1()\n";
     assert!(has(&codes("trypure", src), "E-TRY-PURE"));
+}
+
+// ---------------------------------------------------------------------------
+// `try { } catch (e: T) { }` block-expression (generalized-effects v5)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn trycatch_discharges_in_uncolored_fn_ok() {
+    // The try block is the only place a non-throwing function may call
+    // throwable code; the catch provides the handler.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   thrower()\n\
+        \x20 } catch (e: String) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("trycatch_ok", src);
+}
+
+#[test]
+fn trycatch_binder_has_declared_type() {
+    // The catch binder is usable at its declared type (`String` here, passed to
+    // a `String -> Int` function).
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function len(s: String) -> Int = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   thrower()\n\
+        \x20 } catch (e: String) {\n\
+        \x20   len(e)\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("trycatch_binder", src);
+}
+
+#[test]
+fn trycatch_catch_type_mismatch() {
+    // The catch type must equal the thrown error type after alias expansion.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   thrower()\n\
+        \x20 } catch (e: Bool) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("catchty", src), "E-CATCH-TYPE"));
+}
+
+#[test]
+fn trycatch_catch_type_diag_is_rich() {
+    // The E-CATCH-TYPE emission carries the same rich parts as the render
+    // fixture (tests/conformance/fixtures/render/e-catch-type/): a secondary
+    // label on the catch type annotation, a note, and a help.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   thrower()\n\
+        \x20 } catch (e: Bool) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    let ds = diags("catchty_rich", src);
+    let d = ds
+        .iter()
+        .find(|d| d.code.code_str() == "E-CATCH-TYPE")
+        .expect("expected an E-CATCH-TYPE diagnostic");
+    assert!(
+        d.message.contains("throws `String`") && d.message.contains("binds `Bool`"),
+        "headline names both types: {}",
+        d.message
+    );
+    assert!(
+        d.labels
+            .iter()
+            .any(|l| l.message.contains("the catch binds `Bool` here")),
+        "secondary label on the catch type: {:?}",
+        d.labels.iter().map(|l| &l.message).collect::<Vec<_>>()
+    );
+    assert!(
+        d.notes.iter().any(|n| n.contains("exactly one error type")),
+        "note present: {:?}",
+        d.notes
+    );
+    assert!(
+        d.helps
+            .iter()
+            .any(|h| h.contains("change the catch to `catch (e: String)`")),
+        "help suggests the exact fix: {:?}",
+        d.helps
+    );
+}
+
+#[test]
+fn trycatch_empty_try_is_pure() {
+    // A try block with no throwable call has nothing to catch: `E-TRY-PURE`.
+    let src = "module M\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   0\n\
+        \x20 } catch (e: String) {\n\
+        \x20   1\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trycatch_pure", src), "E-TRY-PURE"));
+}
+
+#[test]
+fn trycatch_blocks_same_type() {
+    // Both blocks must produce the whole construct's type (like if/else): a
+    // catch block of the wrong type is a plain type mismatch.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   thrower()\n\
+        \x20 } catch (e: String) {\n\
+        \x20   true\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trycatch_ty", src), "E-TYPE-MISMATCH"));
+}
+
+#[test]
+fn trycatch_nested_lambda_does_not_inherit_capability() {
+    // A throwable call inside a lambda nested in the try block is NOT discharged
+    // by the try (a hard coloring boundary): the lambda is uncolored, so the
+    // call is `E-THROWS-CTX`.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function run(f: (Int) -> Int) -> Int = f(0)\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   run((x) => thrower())\n\
+        \x20 } catch (e: String) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trycatch_lam", src), "E-THROWS-CTX"));
+}
+
+#[test]
+fn trycatch_handles_awaited_async_throws() {
+    // The spec pattern (generalized-effects §1): inside a try block, `await` of
+    // an async-`throws E` callee is handled by the catch — it yields the plain
+    // payload (NOT Result<T, E>), counts as a throwable (no E-TRY-PURE), and
+    // needs no `throws` color on the enclosing (async) function.
+    let src = "module M\n\
+        export async function fetchN() -> Int throws String = 0\n\
+        export async function asResult() -> Result<Int, String> {\n\
+        \x20 try {\n\
+        \x20   let n = await fetchN()\n\
+        \x20   Ok(n)\n\
+        \x20 } catch (e: String) {\n\
+        \x20   Err(e)\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("trycatch_await", src);
+}
+
+#[test]
+fn trycatch_awaited_async_throws_type_mismatch() {
+    // An awaited async-`throws E` rejection lands in the catch, so E must equal
+    // the catch type — else E-CATCH-TYPE.
+    let src = "module M\n\
+        export async function fetchN() -> Int throws String = 0\n\
+        export async function bad() -> Int {\n\
+        \x20 try {\n\
+        \x20   await fetchN()\n\
+        \x20 } catch (e: Bool) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trycatch_await_mis", src), "E-CATCH-TYPE"));
+}
+
+#[test]
+fn trycatch_qmark_on_matching_result_ok() {
+    // C9 catch-frame form (ruling 2026-07-08): inside a try block, `?` on
+    // `Result<T, E>` with E equal to the catch type is legal in an otherwise
+    // uncolored function (unwrap-or-throw; the catch receives the Err). It also
+    // counts as a throwable, so no E-TRY-PURE.
+    let src = "module M\n\
+        export function may(x: Int) -> Result<Int, String> = Ok(x)\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   may(1)? + 1\n\
+        \x20 } catch (e: String) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("trycatch_qmark", src);
+}
+
+#[test]
+fn trycatch_qmark_result_error_mismatch() {
+    // `?` inside a try block whose Err type differs from the catch type: the
+    // thrown Err would land in a catch of the wrong type — E-CATCH-TYPE.
+    let src = "module M\n\
+        export function may(x: Int) -> Result<Int, String> = Ok(x)\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   may(1)? + 1\n\
+        \x20 } catch (e: Bool) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trycatch_qmark_mis", src), "E-CATCH-TYPE"));
 }
 
 #[test]

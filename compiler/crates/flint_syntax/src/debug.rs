@@ -140,6 +140,23 @@ impl Printer<'_> {
                 }
                 out.push(')');
             }
+            ExprKind::Template(parts) => {
+                out.push_str("(template");
+                for part in parts {
+                    match part {
+                        StrPart::Str(s) => {
+                            out.push_str(" (str ");
+                            out.push_str(&quote(&self.sym(*s)));
+                            out.push(')');
+                        }
+                        StrPart::Expr(e) => {
+                            out.push(' ');
+                            self.expr(out, *e);
+                        }
+                    }
+                }
+                out.push(')');
+            }
             ExprKind::Ident(s) => {
                 out.push_str("(id ");
                 out.push_str(&self.sym(*s));
@@ -299,6 +316,23 @@ impl Printer<'_> {
             }
             ExprKind::Pure(e) => self.unary_form(out, "pure", *e),
             ExprKind::TryExpr(e) => self.unary_form(out, "try", *e),
+            ExprKind::TryCatch {
+                try_block,
+                binder,
+                catch_ty,
+                catch_block,
+            } => {
+                out.push_str("(try-catch ");
+                self.block(out, try_block);
+                out.push_str(" (catch ");
+                out.push_str(&self.sym(*binder));
+                out.push_str(": ");
+                self.ty(out, *catch_ty);
+                out.push(' ');
+                self.block(out, catch_block);
+                out.push(')');
+                out.push(')');
+            }
             ExprKind::Await(e) => self.unary_form(out, "await", *e),
             ExprKind::Lambda { params, body } => {
                 out.push_str("(lambda (");
@@ -835,6 +869,7 @@ impl Printer<'_> {
                 assoc,
                 prec,
                 function,
+                has_hole,
                 op,
             } => {
                 out.push_str(match assoc {
@@ -845,6 +880,9 @@ impl Printer<'_> {
                 out.push_str(&self.sym(*prec));
                 out.push(' ');
                 out.push_str(&self.sym(*function));
+                if *has_hole {
+                    out.push_str("(_, ...)");
+                }
                 out.push_str(" as ");
                 out.push_str(&self.sym(*op));
             }

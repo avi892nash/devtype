@@ -24,6 +24,7 @@ fn env(interner: &Interner, entries: &[(&str, Assoc, u8, &str)]) -> FixityEnv {
                 assoc: *assoc,
                 prec: *prec,
                 function: interner.intern(function),
+                has_hole: false,
             },
         );
     }
@@ -217,6 +218,59 @@ fn env_type_is_public() {
             assoc: Assoc::Left,
             prec: 9,
             function: Symbol(0),
+            has_hole: false,
         },
     );
+}
+
+/// A hole-marker operator (`export infixl 1 applyFirst(_, ...) as |>`): when the
+/// right operand is a call, the left operand splices into its first argument
+/// slot (`a |> f(x, y)` → `f(a, x, y)`).
+#[test]
+fn hole_marker_splices_into_call() {
+    let interner = Interner::new();
+    let mut m: FixityEnv = FixityEnv::new();
+    m.insert(
+        interner.intern("|>"),
+        OpInfo {
+            assoc: Assoc::Left,
+            prec: 1,
+            function: interner.intern("applyFirst"),
+            has_hole: true,
+        },
+    );
+    let r = Parser::parse_expr_str("a |> f(x, y)", &interner, FILE);
+    assert!(r.diags.is_empty(), "diags: {:?}", r.diags);
+    let root = r.root.expect("expression");
+    let mut ast: Ast = r.ast;
+    let diags = reassociate(&mut ast, &m);
+    assert!(diags.is_empty(), "unexpected diags: {diags:?}");
+    let sexp = expr_sexp(&ast, &interner, root);
+    // `a |> f(x, y)` splices to `f(a, x, y)`, NOT `applyFirst(a, f(x, y))`.
+    assert_eq!(sexp, "(call (id f) (id a) (id x) (id y))");
+}
+
+/// A hole-marker operator whose right operand is NOT a call falls back to the
+/// ordinary binary application `function(a, rhs)`.
+#[test]
+fn hole_marker_noncall_is_binary() {
+    let interner = Interner::new();
+    let mut m: FixityEnv = FixityEnv::new();
+    m.insert(
+        interner.intern("|>"),
+        OpInfo {
+            assoc: Assoc::Left,
+            prec: 1,
+            function: interner.intern("applyFirst"),
+            has_hole: true,
+        },
+    );
+    let r = Parser::parse_expr_str("a |> f", &interner, FILE);
+    assert!(r.diags.is_empty(), "diags: {:?}", r.diags);
+    let root = r.root.expect("expression");
+    let mut ast: Ast = r.ast;
+    let diags = reassociate(&mut ast, &m);
+    assert!(diags.is_empty(), "unexpected diags: {diags:?}");
+    let sexp = expr_sexp(&ast, &interner, root);
+    assert_eq!(sexp, "(call (id applyFirst) (id a) (id f))");
 }

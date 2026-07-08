@@ -55,8 +55,14 @@ enum Mode {
     /// span an unterminated-string diagnostic if EOF is hit inside the
     /// interpolation). `resume` is the byte offset of the `}` that closed the
     /// interpolation, so the next `StrMid`/`StrEnd` span is delimiter-inclusive
-    /// (it starts at that `}`).
-    InString { open: usize, resume: usize },
+    /// (it starts at that `}`). `delim` is the enclosing string's closing
+    /// delimiter byte (`"` for a quoted string, `` ` `` for a backtick
+    /// template), so resumption picks the right token kinds and escape rules.
+    InString {
+        open: usize,
+        resume: usize,
+        delim: u8,
+    },
 }
 
 struct Lexer<'a> {
@@ -153,11 +159,11 @@ impl<'a> Lexer<'a> {
     fn run(mut self) -> (Vec<Token>, Vec<Diagnostic>) {
         loop {
             match *self.modes.last().expect("mode stack never empties") {
-                Mode::InString { resume, .. } => {
+                Mode::InString { resume, delim, .. } => {
                     // Resume a string body after an interpolation closed. The
                     // span starts at the closing `}` (delimiter-inclusive).
                     self.modes.pop();
-                    self.continue_string(resume);
+                    self.continue_string(resume, delim);
                 }
                 Mode::Normal { .. } => {
                     if !self.scan_normal() {
@@ -207,6 +213,7 @@ impl<'a> Lexer<'a> {
 
         match b {
             b'"' => self.lex_string(start),
+            b'`' => self.lex_template(start),
             b'\'' => self.lex_char(start),
             b'0'..=b'9' => self.lex_number(start),
             b'(' => self.punct(TokenKind::LParen, start),
@@ -459,23 +466,55 @@ impl<'a> Lexer<'a> {
     /// unterminated-string diagnostic can span back to it.
     fn lex_string(&mut self, start: usize) {
         self.pos += 1; // opening `"`
-        self.string_body(start, start, TokenKind::StrLit, TokenKind::StrBegin);
+        self.string_body(start, start, b'"', TokenKind::StrLit, TokenKind::StrBegin);
+    }
+
+    /// Lex from an opening backtick. Mirrors [`Lexer::lex_string`] but with the
+    /// backtick delimiter and the `Template*` token kinds (grammar
+    /// `TemplateLit`). Interpolation `${...}` reuses the same mode-stack
+    /// machinery.
+    fn lex_template(&mut self, start: usize) {
+        self.pos += 1; // opening backtick
+        self.string_body(
+            start,
+            start,
+            b'`',
+            TokenKind::TemplateStr,
+            TokenKind::TemplateBegin,
+        );
     }
 
     /// Resume a string body after an interpolation's `}`. `resume` is the offset
-    /// of that `}` (the span's delimiter-inclusive start). Emits `StrMid` (if
-    /// another interpolation follows) or `StrEnd` (at the closing quote).
-    fn continue_string(&mut self, resume: usize) {
-        self.string_body(resume, resume, TokenKind::StrEnd, TokenKind::StrMid);
+    /// of that `}` (the span's delimiter-inclusive start). `delim` selects the
+    /// quoted-string vs backtick-template token kinds. Emits `StrMid`/
+    /// `TemplateMid` (if another interpolation follows) or `StrEnd`/
+    /// `TemplateEnd` (at the closing delimiter).
+    fn continue_string(&mut self, resume: usize, delim: u8) {
+        let (end, mid) = if delim == b'`' {
+            (TokenKind::TemplateEnd, TokenKind::TemplateMid)
+        } else {
+            (TokenKind::StrEnd, TokenKind::StrMid)
+        };
+        self.string_body(resume, resume, delim, end, mid);
     }
 
-    /// Shared string-body scanner. `whole` is the kind to emit if the body runs
-    /// to the closing quote with no interpolation on THIS segment (`StrLit` for
-    /// a fresh string, `StrEnd` when resuming). `begin` is the kind to emit when
-    /// an interpolation `${` is hit (`StrBegin` for a fresh string, `StrMid`
-    /// when resuming). On hitting `${`, pushes an `InString` marker and a fresh
-    /// `Normal` frame for the embedded expression.
-    fn string_body(&mut self, open: usize, start: usize, whole: TokenKind, begin: TokenKind) {
+    /// Shared string-body scanner. `delim` is the closing delimiter byte (`"`
+    /// or `` ` ``). `whole` is the kind to emit if the body runs to the closing
+    /// delimiter with no interpolation on THIS segment (`StrLit`/`TemplateStr`
+    /// for a fresh string, `StrEnd`/`TemplateEnd` when resuming). `begin` is the
+    /// kind to emit when an interpolation `${` is hit (`StrBegin`/`TemplateBegin`
+    /// for a fresh string, `StrMid`/`TemplateMid` when resuming). On hitting
+    /// `${`, pushes an `InString` marker and a fresh `Normal` frame for the
+    /// embedded expression.
+    fn string_body(
+        &mut self,
+        open: usize,
+        start: usize,
+        delim: u8,
+        whole: TokenKind,
+        begin: TokenKind,
+    ) {
+        let template = delim == b'`';
         loop {
             match self.peek() {
                 None => {
@@ -484,14 +523,14 @@ impl<'a> Lexer<'a> {
                     self.emit(TokenKind::Error, start);
                     return;
                 }
-                Some(b'"') => {
+                Some(c) if c == delim => {
                     self.pos += 1;
                     self.emit(whole, start);
                     return;
                 }
                 Some(b'\\') => {
                     self.pos += 1;
-                    self.lex_string_escape();
+                    self.lex_string_escape(template);
                 }
                 Some(b'$') if self.peek2() == Some(b'{') => {
                     // Consume `${` so the emitted segment is delimiter-inclusive
@@ -499,11 +538,13 @@ impl<'a> Lexer<'a> {
                     self.pos += 2; // consume `${`
                     self.emit(begin, start);
                     // Enter interpolation: mark the enclosing string (recording
-                    // its opening `"` for EOF diagnostics), then a fresh Normal
-                    // frame. `resume` is filled in when the matching `}` closes.
+                    // its opening delimiter offset for EOF diagnostics), then a
+                    // fresh Normal frame. `resume` is filled in when the matching
+                    // `}` closes.
                     self.modes.push(Mode::InString {
                         open,
                         resume: self.pos,
+                        delim,
                     });
                     self.modes.push(Mode::Normal { brace_depth: 0 });
                     return;
@@ -528,15 +569,27 @@ impl<'a> Lexer<'a> {
 
     /// Lex an escape inside a string (backslash already consumed). Errors are
     /// diagnostics; recovery consumes the offending char and continues the
-    /// string.
-    fn lex_string_escape(&mut self) {
+    /// string. `template` enables the extra `` \` `` escape (backtick
+    /// templates only, grammar `TemplateChar` escapes).
+    fn lex_string_escape(&mut self, template: bool) {
         let esc_start = self.pos - 1;
-        self.lex_escape(esc_start);
+        self.lex_escape_ctx(esc_start, template);
     }
 
     /// Shared escape lexer for strings and chars. `esc_start` is the offset of
     /// the backslash (for error spans). The backslash has already been consumed.
     fn lex_escape(&mut self, esc_start: usize) {
+        self.lex_escape_ctx(esc_start, false);
+    }
+
+    /// The escape body. When `template`, the backtick escape `` \` `` is also
+    /// accepted (it is meaningless — and thus a "bad escape" — in quoted
+    /// strings and char literals).
+    fn lex_escape_ctx(&mut self, esc_start: usize, template: bool) {
+        if template && self.peek() == Some(b'`') {
+            self.pos += 1;
+            return;
+        }
         match self.peek() {
             None => {
                 let span = self.span(esc_start, self.pos);
@@ -728,8 +781,8 @@ fn is_op_char(b: u8) -> bool {
 }
 
 /// If an OpChar run exactly equals a reserved/structural token, its kind; else
-/// `None` (→ `OpSym`). The authoritative list is grammar line 467:
-/// `= -> <- => .. | ? ! ++ == != < <= > >= + - * / %` plus the lone `.`.
+/// `None` (→ `OpSym`). The authoritative list is the grammar `OpSym` block:
+/// `= -> <- => .. ... | ? ! ++ == != < <= > >= + - * / %` plus the lone `.`.
 fn structural_op(run: &str) -> Option<TokenKind> {
     Some(match run {
         "=" => TokenKind::Eq,
@@ -737,6 +790,7 @@ fn structural_op(run: &str) -> Option<TokenKind> {
         "<-" => TokenKind::LArrow,
         "=>" => TokenKind::FatArrow,
         ".." => TokenKind::DotDot,
+        "..." => TokenKind::DotDotDot,
         "|" => TokenKind::Pipe,
         "?" => TokenKind::Question,
         "!" => TokenKind::Bang,

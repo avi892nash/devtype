@@ -110,6 +110,59 @@ fn emit_and_run(name: &str, module_path: &str, src: &str, driver: &str) -> Strin
     stdout
 }
 
+/// Like [`emit_and_run`] but also materializes hand-written `std/<file>` stubs
+/// (mirroring golden.rs's fake std/) so a fixture may import std modules whose
+/// runtime behaviour is provided directly rather than emitted.
+fn emit_and_run_with_std(
+    name: &str,
+    module_path: &str,
+    src: &str,
+    driver: &str,
+    std_files: &[(&str, &str)],
+) -> String {
+    let scratch = std::env::temp_dir().join(format!(
+        "flint-cg-runstd-{}-{}-{}",
+        name,
+        std::process::id(),
+        hash(src)
+    ));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(scratch.join("std")).unwrap();
+    std::fs::write(scratch.join(format!("{name}.flint")), src).unwrap();
+
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mid = *a
+        .graph
+        .by_path
+        .get(module_path)
+        .unwrap_or_else(|| panic!("module `{module_path}` not found"));
+    let js = emit_module(&a, &ti, &interner, mid);
+
+    std::fs::write(scratch.join(format!("{name}.js")), &js).unwrap();
+    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
+    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
+    for (fname, contents) in std_files {
+        std::fs::write(scratch.join("std").join(fname), contents).unwrap();
+    }
+    std::fs::write(scratch.join("driver.mjs"), driver).unwrap();
+
+    let out = Command::new("node")
+        .arg(scratch.join("driver.mjs"))
+        .output()
+        .expect("node must be installed to run the codegen semantic harness");
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        out.status.success(),
+        "node run failed.\nEMITTED:\n{js}\nSTDOUT:{stdout}\nSTDERR:{stderr}"
+    );
+    stdout
+}
+
 // ============================================================================
 // Per-construct snapshots
 // ============================================================================
@@ -635,6 +688,167 @@ fn semantic_run_under_node() {
         out.status.success() && stdout.contains("OK"),
         "node run failed.\nEMITTED:\n{js}\nSTDOUT:{stdout}\nSTDERR:{stderr}"
     );
+}
+
+// ============================================================================
+// Backtick templates & try/catch (revision 2026-07-08)
+// ============================================================================
+
+#[test]
+fn template_emits_byte_identical_js_literal() {
+    // A backtick template lowers to a byte-identical JS template literal, with
+    // the interpolated expression compiled inside `${}`.
+    let js = emit(
+        "T",
+        "T",
+        "module T\n\
+         export function greet(name: String) -> String = `hi ${name}!`\n",
+    );
+    assert_has(&js, "`hi ${name}!`");
+}
+
+#[test]
+fn template_plain_emits_backticks() {
+    let js = emit(
+        "TP",
+        "TP",
+        "module TP\n\
+         export function lit() -> String = `abc`\n",
+    );
+    assert_has(&js, "`abc`");
+}
+
+#[test]
+fn trycatch_emits_native_try_catch_with_guard() {
+    let js = emit(
+        "TC",
+        "TC",
+        "module TC\n\
+         import Std.Exception (throw)\n\
+         export function thrower() -> Int throws String = throw(\"x\")\n\
+         export function safe() -> Int {\n\
+         \x20 try {\n\
+         \x20   thrower()\n\
+         \x20 } catch (e: String) {\n\
+         \x20   0\n\
+         \x20 }\n\
+         }\n",
+    );
+    assert_has(&js, "try {");
+    assert_has(&js, "} catch (");
+    assert_has(&js, "instanceof FlintRaise))");
+    assert_has(&js, ".value;");
+}
+
+#[test]
+fn trycatch_runs_catches_typed_channel_but_not_panic() {
+    // Behavioral: the typed `throws` channel is caught (and the catch binder
+    // sees the typed value); a `!` panic inside the try block is NOT caught (it
+    // flies past the FlintRaise guard). A hand-written `std/exception.js` (like
+    // golden.rs's fake std) provides `throw$` as the §2 `throw new FlintRaise(e)`.
+    let src = "module TCR\n\
+         import Std.Exception (throw)\n\
+         export function thrower(b: Bool) -> Int throws String {\n\
+         \x20 if b {\n\
+         \x20   throw(\"boom\")\n\
+         \x20 } else {\n\
+         \x20   0\n\
+         \x20 }\n\
+         }\n\
+         export function safe(b: Bool) -> String {\n\
+         \x20 try {\n\
+         \x20   let _n: Int = thrower(b)\n\
+         \x20   \"ok\"\n\
+         \x20 } catch (e: String) {\n\
+         \x20   e\n\
+         \x20 }\n\
+         }\n\
+         export function panicky() -> Int {\n\
+         \x20 try {\n\
+         \x20   let first: Int = thrower(false)\n\
+         \x20   let n: Option<Int> = None\n\
+         \x20   first + n!\n\
+         \x20 } catch (e: String) {\n\
+         \x20   99\n\
+         \x20 }\n\
+         }\n";
+    let driver = "import { safe, panicky } from './TCR.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(safe(false), 'ok');\n\
+       assert.equal(safe(true), 'boom');\n\
+       assert.throws(() => panicky());\n\
+       console.log('OK');\n";
+    let exception_js = "import { FlintRaise } from \"../runtime.js\";\n\
+       export const throw$ = (e) => { throw new FlintRaise(e); };\n";
+    assert!(
+        emit_and_run_with_std("TCR", "TCR", src, driver, &[("exception.js", exception_js)])
+            .contains("OK")
+    );
+}
+
+#[test]
+fn trycatch_runs_catches_awaited_async_rejection() {
+    // Behavioral: an async-`throws` rejection awaited INSIDE a try block lands
+    // in the catch as the typed value (the rejection arrives as a thrown
+    // FlintRaise at the `await`, and the native fence routes it); the success
+    // path passes the plain payload through.
+    let src = "module ATC\n\
+         import Std.Exception (throw)\n\
+         export async function fetchN(b: Bool) -> Int throws String {\n\
+         \x20 if b {\n\
+         \x20   throw(\"rejected\")\n\
+         \x20 } else {\n\
+         \x20   7\n\
+         \x20 }\n\
+         }\n\
+         export async function safe(b: Bool) -> String {\n\
+         \x20 try {\n\
+         \x20   let n = await fetchN(b)\n\
+         \x20   \"ok\"\n\
+         \x20 } catch (e: String) {\n\
+         \x20   e\n\
+         \x20 }\n\
+         }\n";
+    let driver = "import { safe } from './ATC.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(await safe(false), 'ok');\n\
+       assert.equal(await safe(true), 'rejected');\n\
+       console.log('OK');\n";
+    let exception_js = "import { FlintRaise } from \"../runtime.js\";\n\
+       export const throw$ = (e) => { throw new FlintRaise(e); };\n";
+    assert!(
+        emit_and_run_with_std("ATC", "ATC", src, driver, &[("exception.js", exception_js)])
+            .contains("OK")
+    );
+}
+
+#[test]
+fn trycatch_runs_qmark_err_lands_in_catch() {
+    // Behavioral (C9 catch-frame form): a `?` inside a try block in an
+    // uncolored function lowers to unwrap-or-throw — the Ok path unwraps, the
+    // Err path throws FlintRaise(err) which the enclosing catch receives.
+    let src = "module QTC\n\
+         export function may(b: Bool) -> Result<Int, String> {\n\
+         \x20 if b {\n\
+         \x20   Err(\"nope\")\n\
+         \x20 } else {\n\
+         \x20   Ok(5)\n\
+         \x20 }\n\
+         }\n\
+         export function run(b: Bool) -> String {\n\
+         \x20 try {\n\
+         \x20   let _n: Int = may(b)?\n\
+         \x20   \"ok\"\n\
+         \x20 } catch (e: String) {\n\
+         \x20   e\n\
+         \x20 }\n\
+         }\n";
+    let driver = "import { run } from './QTC.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(run(false), 'ok');\n\
+       assert.equal(run(true), 'nope');\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("QTC", "QTC", src, driver).contains("OK"));
 }
 
 // ============================================================================

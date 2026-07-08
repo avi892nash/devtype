@@ -1,0 +1,11 @@
+module App.Fail
+
+export function decode() -> Int throws DecodeError = 0
+
+export function safe() -> Int {
+  try {
+    decode()
+  } catch (e: ParseError) {
+    0
+  }
+}

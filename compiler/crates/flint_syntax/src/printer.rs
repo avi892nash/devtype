@@ -1370,22 +1370,29 @@ impl<'a> Printer<'a> {
 // ---- precedence levels for parenthesization -------------------------------
 //
 // Higher binds tighter. These mirror the parser's tower (`parse_or_expr` ..
-// `parse_mul_expr`, then unary, then postfix). User `OpChain` sits BELOW every
-// built-in (grammar: user ops parse flat at OpExpr, below the built-ins).
+// `parse_mul_expr`, then unary, then postfix). The user-operator level
+// (`OpExpr`, grammar revision 2026-07-08) sits BETWEEN `and`/`or` (looser) and
+// arithmetic (tighter): a flat `OpChain` (parse time) and the seven built-in
+// structural operators it lowers to (`== != < <= > >= ++`) all share this band.
+// The `Eq < Cmp < Concat` order within the band matches their std fixity
+// precedences (4 < 5 < 6) so a reassociated tree reparses identically.
 
-const PREC_OPCHAIN: u8 = 1;
+const PREC_OPCHAIN: u8 = 30;
 const PREC_UNARY: u8 = 90;
 const PREC_POSTFIX: u8 = 100;
 
-/// The binding power of a built-in binary operator (matches the parser tower).
+/// The binding power of a built-in binary operator (matches the parser tower and
+/// the std operator fixities for the `OpExpr`-band operators).
 fn binop_prec(op: BinOp) -> u8 {
     match op {
         BinOp::Or => 10,
         BinOp::And => 20,
+        // The `OpExpr` band (between `and`/`or` and arithmetic).
         BinOp::Eq | BinOp::Ne => 30,
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 40,
-        BinOp::Concat => 50,
-        BinOp::Add | BinOp::Sub => 60,
-        BinOp::Mul | BinOp::Div | BinOp::Rem => 70,
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 32,
+        BinOp::Concat => 34,
+        // Arithmetic (tighter than the whole user-operator band).
+        BinOp::Add | BinOp::Sub => 40,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 50,
     }
 }

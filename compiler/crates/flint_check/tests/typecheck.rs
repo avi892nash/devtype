@@ -603,6 +603,105 @@ fn neg_ord_without_instance() {
     assert!(has(&tc("Ord", src), "E-NO-INSTANCE"));
 }
 
+// ---- reserved / duplicate fixity declarations (revision 2026-07-08) -------
+
+#[test]
+fn user_redecl_of_reserved_eq_glyph_is_op_reserved() {
+    // `== != < <= > >= ++` are reserved operator symbols: a user FixityDecl
+    // aliasing one is E-OP-RESERVED (std alone declares them).
+    let src = "module M\nfunction myEq(a: Int, b: Int) -> Bool = true\nexport infix 4 myEq as ==\n";
+    assert!(
+        has(&tc("ResEq", src), "E-OP-RESERVED"),
+        "{:?}",
+        tc("ResEq", src)
+    );
+}
+
+#[test]
+fn user_redecl_of_concat_glyph_is_op_reserved_not_hijack() {
+    // The reviewer's repro: aliasing `++` to an Int function must NOT half-apply
+    // (user precedence + builtin lowering). The decl is E-OP-RESERVED and is NOT
+    // collected, so the prelude `++` stays in force.
+    let src = "module M\nfunction addInts(a: Int, b: Int) -> Int = a + b\nexport infixr 5 addInts as ++\nexport function f() -> Int = 1 ++ 2\n";
+    let codes = tc("ResCat", src);
+    assert!(has(&codes, "E-OP-RESERVED"), "{codes:?}");
+}
+
+#[test]
+fn user_pipe_redecl_is_allowed_and_honored() {
+    // `|>` is NOT reserved: a local FixityDecl may redeclare it, and the local
+    // alias wins over the prelude (here a plain binary alias — the body checks
+    // clean because `both(a, f)` is well-typed).
+    let src = "module M\nfunction both<A, B>(x: A, f: (A) -> B) -> B = f(x)\nexport infixl 1 both as |>\nexport function go(n: Int) -> Int = n |> ((x: Int) => x + 1)\n";
+    let codes = tc("PipeRedecl", src);
+    assert!(!has(&codes, "E-OP-RESERVED"), "{codes:?}");
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn duplicate_fixity_decl_same_glyph_is_op_dup() {
+    let src = "module M\nfunction f1<A, B>(x: A, f: (A) -> B) -> B = f(x)\nfunction f2<A, B>(x: A, f: (A) -> B) -> B = f(x)\nexport infixl 2 f1 as <&>\nexport infixl 3 f2 as <&>\n";
+    assert!(
+        has(&tc("DupFix", src), "E-OP-DUP"),
+        "{:?}",
+        tc("DupFix", src)
+    );
+}
+
+// ---- pipe: general hole-marker splice (revision 2026-07-08) ---------------
+
+#[test]
+fn bare_pipe_arity_mismatch_is_ordinary_call_diag() {
+    // `x |> f` rewrites to `f(x)` (unary splice); a non-unary `f` fails with
+    // the ordinary call diagnostics, not anything pipe-specific.
+    let src = "module M\nfunction add(a: Int, b: Int) -> Int = a + b\nexport function go(n: Int) -> Int = n |> add\n";
+    let codes = tc("PipeArity", src);
+    assert!(has(&codes, "E-ARITY"), "{codes:?}");
+}
+
+#[test]
+fn generic_eq_bound_propagates_through_eq_op() {
+    // A generic function bounded `A: Eq` may use `==` (grammar revision
+    // 2026-07-08: `==` is the std `Eq` operator): the bound satisfies
+    // `require_class`, so the body checks clean.
+    let src = "module M\nimport Std.Control (Eq)\nexport function eqOn<A: Eq>(a: A, b: A) -> Bool = a == b\n";
+    assert!(
+        !has(&tc("GEq", src), "E-NO-INSTANCE"),
+        "{:?}",
+        tc("GEq", src)
+    );
+    assert!(tc("GEq", src).is_empty(), "{:?}", tc("GEq", src));
+}
+
+#[test]
+fn generic_ord_bound_propagates_through_cmp_ops() {
+    // A generic function bounded `A: Ord` may use `< <= > >=`.
+    let src = "module M\nimport Std.Control (Ord)\nexport function between<A: Ord>(lo: A, x: A, hi: A) -> Bool = lo <= x and x < hi\n";
+    assert!(tc("GOrd", src).is_empty(), "{:?}", tc("GOrd", src));
+}
+
+#[test]
+fn generic_eq_op_requires_the_bound() {
+    // WITHOUT the `Eq` bound the operand is a rigid generic with a KNOWN missing
+    // instance only when concrete — here the control is a function-typed operand,
+    // which genuinely has no `Eq` and must diagnose E-NO-INSTANCE. This proves
+    // `==` still routes through the `Eq` obligation.
+    let src = "module M\nexport function f(g: (Int) -> Int, h: (Int) -> Int) -> Bool = g == h\n";
+    assert!(
+        has(&tc("EqFn", src), "E-NO-INSTANCE"),
+        "{:?}",
+        tc("EqFn", src)
+    );
+}
+
+#[test]
+fn generic_eq_bound_satisfied_at_call_with_primitive() {
+    // End-to-end propagation: a bounded-generic `==` helper instantiated at a
+    // primitive (`Int : Eq`) checks clean at the call site.
+    let src = "module M\nimport Std.Control (Eq)\nfunction eqOn<A: Eq>(a: A, b: A) -> Bool = a == b\nexport function useIt(x: Int, y: Int) -> Bool = eqOn(x, y)\n";
+    assert!(tc("GEqCall", src).is_empty(), "{:?}", tc("GEqCall", src));
+}
+
 #[test]
 fn neg_and_on_non_bool() {
     let src = "module M\nexport function f() -> Bool = 1 and 2\n";

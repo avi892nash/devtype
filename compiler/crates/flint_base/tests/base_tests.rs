@@ -256,7 +256,8 @@ fn err_code_inventory_is_sane() {
 fn err_code_inventory_count() {
     // Guards against accidental additions/removals. Update deliberately when
     // the spec grows a new diagnostic.
-    assert_eq!(ErrCode::ALL.len(), 57, "unexpected ErrCode inventory size");
+    // 2026-07-08 revision: +E-OP-RESERVED, +E-OP-DUP (57 -> 59).
+    assert_eq!(ErrCode::ALL.len(), 59, "unexpected ErrCode inventory size");
 
     let warnings = ErrCode::ALL
         .iter()

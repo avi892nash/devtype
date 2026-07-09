@@ -1154,26 +1154,14 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         args: &[ExprId],
         span: Span,
     ) -> Ty {
-        // Pipeline lowering. The M2 fixity pass rewrites `x |> g(a…)` into
-        // `applyTo(x, g(a…))` (reverse application). Flint is uncurried, so a
-        // pipe whose right operand is itself a call must lower **pipe-first** —
-        // `g(x, a…)` — for it to be well-typed. The compiler recognises `applyTo`
-        // (the prelude pipeline primitive, resolved by DefId, not by matching the
-        // `|>` glyph) and performs that splice here; `applyTo(x, g)` on a bare
-        // (non-call) `g` keeps its `g(x)` reverse-application meaning.
-        if args.len() == 2 && self.is_applyto_callee(ast, callee) {
-            if let ExprKind::Call {
-                callee: inner,
-                args: inner_args,
-            } = ast.expr(args[1]).kind.clone()
-            {
-                let mut all = vec![args[0]];
-                all.extend(inner_args.iter().copied());
-                self.tables.resolutions.insert(e, Resolution::Unknown);
-                let inner_span = ast.expr(args[1]).span;
-                return self.apply_callee(ast, args[1], inner, &all, inner_span, None);
-            }
-        }
+        // NOTE: there is no `|>`/`applyTo` special case here any more. The pipe
+        // is now an ordinary hole-marker fixity (`applyTo(_, ...)`, grammar
+        // revision 2026-07-08): the M2 fixity pass performs the pipe-first splice
+        // generically (`x |> g(a…)` → `g(x, a…)`) before this checker runs, so a
+        // pipeline reaches `infer_call` already in its spliced form and is typed
+        // like any other call. A bare `x |> g` reassociates to the ordinary call
+        // `applyTo(x, g)` (= `g(x)`).
+        //
         // A `Field` callee is either a qualified module-member call
         // (`Ref.new(x)`) or a UFCS/method call (`xs.map(f)`).
         if let ExprKind::Field { base, name } = ast.expr(callee).kind.clone() {
@@ -1183,23 +1171,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             return self.infer_method_call(ast, e, callee, base, name, args, span);
         }
         self.apply_callee(ast, e, callee, args, span, None)
-    }
-
-    /// Whether `callee` is a plain reference to the prelude `applyTo` (the
-    /// pipeline primitive) — an identifier that is not shadowed by a local and
-    /// resolves to the `applyTo` value `DefId`.
-    fn is_applyto_callee(&self, ast: &Ast, callee: ExprId) -> bool {
-        let ExprKind::Ident(name) = ast.expr(callee).kind else {
-            return false;
-        };
-        if self.lookup(name).is_some() {
-            return false;
-        }
-        let applyto = self
-            .cx
-            .prelude_values
-            .get(&self.cx.interner.intern("applyTo"));
-        applyto.is_some() && self.scope_value(name) == applyto.copied()
     }
 
     /// Resolve `Qualifier.member` where `Qualifier` is a namespace import or a

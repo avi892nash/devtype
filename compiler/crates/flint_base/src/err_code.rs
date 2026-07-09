@@ -136,6 +136,13 @@ pub enum ErrCode {
     OpUnknown,
     /// Conflicting same-precedence operator mixing. `grammar/flint.ebnf`.
     OpAssoc,
+    /// A user `FixityDecl` redeclares one of the reserved operator symbols
+    /// (`== != < <= > >= ++`) that only the standard library may define.
+    /// `grammar/flint.ebnf` (revision 2026-07-08) / `docs/DECISIONS.md`.
+    OpReserved,
+    /// Two `FixityDecl`s in the same module alias the same operator symbol.
+    /// `grammar/flint.ebnf` (revision 2026-07-08) / `docs/DECISIONS.md`.
+    OpDup,
 
     // ---- Modules & bundling (docs/modules-and-bundling.md) --------------
     /// Import of a file-private (unexported) module member.
@@ -263,6 +270,8 @@ impl ErrCode {
         ErrCode::DeriveField,
         ErrCode::OpUnknown,
         ErrCode::OpAssoc,
+        ErrCode::OpReserved,
+        ErrCode::OpDup,
         ErrCode::SealedImport,
         ErrCode::ModDup,
         ErrCode::PrivateLeak,
@@ -325,6 +334,8 @@ impl ErrCode {
             ErrCode::DeriveField => "E-DERIVE-FIELD",
             ErrCode::OpUnknown => "E-OP-UNKNOWN",
             ErrCode::OpAssoc => "E-OP-ASSOC",
+            ErrCode::OpReserved => "E-OP-RESERVED",
+            ErrCode::OpDup => "E-OP-DUP",
             ErrCode::SealedImport => "E-SEALED-IMPORT",
             ErrCode::ModDup => "E-MOD-DUP",
             ErrCode::PrivateLeak => "E-PRIVATE-LEAK",
@@ -398,6 +409,8 @@ impl ErrCode {
             | ErrCode::DeriveField
             | ErrCode::OpUnknown
             | ErrCode::OpAssoc
+            | ErrCode::OpReserved
+            | ErrCode::OpDup
             | ErrCode::SealedImport
             | ErrCode::ModDup
             | ErrCode::PrivateLeak

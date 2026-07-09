@@ -29,6 +29,29 @@ export trait Hash<T> {
   function hash(self: T) -> Int
 }
 
+// Associative combination — the backing trait for `++`. Instances live in the
+// element type's own module (String in Std.String, Array in Std.Array).
+export trait Semigroup<T> {
+  function append(self: T, other: T) -> T
+}
+
+// --- Operator fixities (grammar revision 2026-07-08) -------------------------
+// The seven operator-eligible structural operators are ordinary std fixity
+// aliases, auto-imported via the prelude so every module may use them without an
+// explicit import. They are backed by the traits above: `==`/`!=` by Eq,
+// `< <= > >=` by Ord, `++` by Semigroup. Precedences preserve the old grammar
+// level order — `++` (6) binds tighter than the comparisons (5), which bind
+// tighter than `==`/`!=` (4); arithmetic is tighter still, `and`/`or` looser.
+// `==`/`!=` and the comparisons are non-associative (chaining is E-OP-ASSOC);
+// `++` is right-associative (Semigroup is associative).
+export infix 4 eq as ==
+export infix 4 notEq as !=
+export infix 5 lt as <
+export infix 5 le as <=
+export infix 5 gt as >
+export infix 5 ge as >=
+export infixr 6 append as ++
+
 // --- Derive runtime combinators (used by compiler-generated impls) ----------
 // These are ordinary std functions the M6 derive generators emit calls to; they
 // live here because they mention `Ordering` and its variants directly. They are

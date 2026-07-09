@@ -64,7 +64,7 @@ export function renderHome() -> Effect<Unit>
 ========== Std.Array ==========
 interface Std.Array
 
-import Std.Control (Eq)
+import Std.Control (Eq, Semigroup)
 
 export type Array<T>
 export function first<T>(xs: Array<T>) -> Option<T>
@@ -74,8 +74,12 @@ export function filter<T>(xs: Array<T>, pred: (T) -> Bool) -> Array<T>
 export function push<T>(xs: Array<T>, value: T) -> Array<T>
 export function length<T>(xs: Array<T>) -> Int
 export function arrayEq<A>(xs: Array<A>, ys: Array<A>) -> Bool
+export function arrayConcat<A>(xs: Array<A>, ys: Array<A>) -> Array<A>
 impl<A: Eq> Eq<Array<A>> {
   function eq(self: Array<A>, other: Array<A>) -> Bool
+}
+impl<A> Semigroup<Array<A>> {
+  function append(self: Array<A>, other: Array<A>) -> Array<A>
 }
 
 ========== Std.Console ==========
@@ -102,6 +106,9 @@ export trait Show<T> {
 }
 export trait Hash<T> {
   function hash(self: T) -> Int
+}
+export trait Semigroup<T> {
+  function append(self: T, other: T) -> T
 }
 export function thenCmp(a: Ordering, b: Ordering) -> Ordering
 export function cmpEqual() -> Ordering

@@ -30,7 +30,7 @@
 
 use std::collections::HashMap;
 
-use flint_base::{Diagnostic, ErrCode, Span, Symbol};
+use flint_base::{Diagnostic, ErrCode, Interner, Span, Symbol};
 
 use crate::ast::*;
 
@@ -60,6 +60,16 @@ pub struct OpInfo {
     /// machinery: the rewrite keys off this flag, never off any specific
     /// `DefId`.
     pub has_hole: bool,
+    /// When set, this operator lowers to a built-in [`ExprKind::Binary`] node
+    /// with the given [`BinOp`] instead of a function call. This is how the
+    /// seven operator-eligible structural operators (`== != < <= > >= ++`,
+    /// grammar revision 2026-07-08) — now ordinary std fixity aliases backed by
+    /// the Eq / Ord / Semigroup traits — preserve the exact typing and codegen
+    /// of the old dedicated grammar levels: the fixity ENV supplies their
+    /// precedence/associativity (library-defined, in std), while the
+    /// reassociated tree stays the same `Binary` shape the checker and emitter
+    /// already handle. A hole marker and a built-in op are mutually exclusive.
+    pub builtin: Option<BinOp>,
 }
 
 /// The in-scope fixity environment: operator symbol → its [`OpInfo`].
@@ -71,10 +81,11 @@ pub type FixityEnv = HashMap<Symbol, OpInfo>;
 /// The rewrite is applied to every expression node in the arena, so nested
 /// chains (inside calls, records, blocks, …) are all handled — the arena is
 /// flat, so a single pass over `0..expr_count()` visits everything.
-pub fn reassociate(ast: &mut Ast, env: &FixityEnv) -> Vec<Diagnostic> {
+pub fn reassociate(ast: &mut Ast, env: &FixityEnv, interner: &Interner) -> Vec<Diagnostic> {
     let mut pass = Reassoc {
         ast,
         env,
+        interner,
         diags: Vec::new(),
     };
     // Iterate over a snapshot of the current length: rewriting pushes NEW nodes
@@ -99,6 +110,7 @@ pub fn reassociate(ast: &mut Ast, env: &FixityEnv) -> Vec<Diagnostic> {
 struct Reassoc<'a> {
     ast: &'a mut Ast,
     env: &'a FixityEnv,
+    interner: &'a Interner,
     diags: Vec<Diagnostic>,
 }
 
@@ -181,12 +193,19 @@ impl Reassoc<'_> {
                     // A conflict when: either op is non-associative, or their
                     // associativities differ.
                     if first_assoc == Assoc::None || assoc == Assoc::None || first_assoc != assoc {
-                        self.diags.push(Diagnostic::new(
-                            ErrCode::OpAssoc,
-                            op.span,
-                            "operators of equal precedence with conflicting or no \
-                             associativity may not be mixed without parentheses",
-                        ));
+                        let glyph = self.interner.resolve(op.sym);
+                        let message = if assoc == Assoc::None {
+                            format!("`{glyph}` is non-associative and may not be chained")
+                        } else {
+                            format!(
+                                "`{glyph}` conflicts with an equal-precedence operator \
+                                 of different associativity"
+                            )
+                        };
+                        self.diags
+                            .push(Diagnostic::new(ErrCode::OpAssoc, op.span, message).help(
+                                format!("use explicit parentheses, e.g. `(a {glyph} b) {glyph} c`"),
+                            ));
                         // Keep scanning other levels, but don't double-report
                         // this one: refresh the entry so a third op of the same
                         // level doesn't emit again.
@@ -236,9 +255,29 @@ impl Reassoc<'_> {
     /// `f(lhs, x, y)`.
     fn make_call(&mut self, op: ChainOp, lhs: ExprId, rhs: ExprId) -> ExprId {
         let span = self.ast.expr(lhs).span.to(self.ast.expr(rhs).span);
-        // Hole-marker splice: `a OP f(x, y)` → `f(a, x, y)`. Only when the alias
-        // declared `(_, ...)` AND the right operand is a call. A non-call right
-        // operand falls through to ordinary binary application below.
+        // Built-in operator: `== != < <= > >= ++` lower to the same
+        // `ExprKind::Binary` node the old dedicated grammar levels produced, so
+        // the checker (Eq/Ord/`require_concat`) and emitter (native `===`, `<`,
+        // `+`, `.concat`, …) are untouched. The fixity env still governs
+        // precedence/associativity from the std declarations.
+        if let Some(binop) = op.info.and_then(|i| i.builtin) {
+            return self.ast.push_expr(Expr {
+                kind: ExprKind::Binary {
+                    op: binop,
+                    lhs,
+                    rhs,
+                },
+                span,
+            });
+        }
+        // Hole-marker splice (`(_, ...)` in the FixityDecl): the left operand
+        // lands as the FIRST ARGUMENT of the right operand.
+        //   `a OP f(x, y)` → `f(a, x, y)`   (call-form splice)
+        //   `a OP f`       → `f(a)`         (unary splice — symmetric)
+        // The named alias target (e.g. `applyTo`) is only the NOMINAL
+        // declaration in std/.fli; a hole-marker rewrite never emits or
+        // references it at runtime, so the checker and emitter always see an
+        // ordinary call.
         if op.info.map(|i| i.has_hole).unwrap_or(false) {
             if let ExprKind::Call {
                 callee: inner_callee,
@@ -256,6 +295,15 @@ impl Reassoc<'_> {
                     span,
                 });
             }
+            // Non-call right operand: direct unary application `rhs(lhs)`. Any
+            // arity/type mismatch surfaces as an ordinary call diagnostic.
+            return self.ast.push_expr(Expr {
+                kind: ExprKind::Call {
+                    callee: rhs,
+                    args: vec![lhs],
+                },
+                span,
+            });
         }
         let fn_sym = op.info.map(|i| i.function).unwrap_or(op.sym);
         // The callee is a reference to the aliased function, spanned at the

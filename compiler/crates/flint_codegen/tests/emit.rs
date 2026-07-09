@@ -518,6 +518,112 @@ fn primitive_equality_and_tail_if() {
 }
 
 #[test]
+fn generic_eq_routes_through_dictionary() {
+    // A bound-generic `==` (grammar revision 2026-07-08: `==` is the std `Eq`
+    // operator) must NOT emit a native `===` — it threads the `Eq` dictionary,
+    // exactly like any trait-method call.
+    let js = emit(
+        "GE",
+        "GE",
+        "module GE\n\
+         import Std.Control (Eq)\n\
+         export function same<A: Eq>(a: A, b: A) -> Bool = a == b\n\
+         export function diff<A: Eq>(a: A, b: A) -> Bool = a != b\n",
+    );
+    assert_has(&js, "function same($Eq, a, b)");
+    assert_has(&js, "$Eq.eq(a, b)");
+    assert_has(&js, "(!$Eq.eq(a, b))");
+    assert_lacks(&js, "a === b");
+}
+
+#[test]
+fn generic_ord_routes_through_dictionary() {
+    // A bound-generic comparison threads the `Ord` dictionary and compares the
+    // resulting `Ordering` tag — no native `<` on an opaque generic value.
+    let js = emit(
+        "GO",
+        "GO",
+        "module GO\n\
+         import Std.Control (Ord)\n\
+         export function lt<A: Ord>(a: A, b: A) -> Bool = a < b\n\
+         export function ge<A: Ord>(a: A, b: A) -> Bool = a >= b\n",
+    );
+    assert_has(&js, "function lt($Ord, a, b)");
+    assert_has(&js, "($Ord.cmp(a, b).tag === \"Less\")");
+    assert_has(&js, "($Ord.cmp(a, b).tag !== \"Less\")");
+    assert_lacks(&js, "(a < b)");
+}
+
+#[test]
+fn primitive_operators_stay_native() {
+    // The seven operators on primitive/String/Array operands must emit the exact
+    // native JS the old dedicated grammar levels did (goldens depend on this).
+    let js = emit(
+        "P",
+        "P",
+        "module P\n\
+         export function cmp(a: Int, b: Int) -> Bool = a < b\n\
+         export function le(a: Int, b: Int) -> Bool = a <= b\n\
+         export function ne(a: Int, b: Int) -> Bool = a != b\n\
+         export function cat(a: String, b: String) -> String = a ++ b\n\
+         export function acat(a: Array<Int>, b: Array<Int>) -> Array<Int> = a ++ b\n",
+    );
+    assert_has(&js, "(a < b)");
+    assert_has(&js, "(a <= b)");
+    assert_has(&js, "(a !== b)");
+    assert_has(&js, "(a + b)"); // String ++ -> native +
+    assert_has(&js, "a.concat(b)"); // Array ++ -> .concat
+}
+
+#[test]
+fn all_seven_operators_plus_pipe_run_identically() {
+    // Behavioural gate: a program exercising all seven operators AND `|>` runs
+    // under node with exactly the pre-batch semantics (the pipe splices via the
+    // general hole-marker mechanism now, not a compiler special case).
+    let src = "module Mix\n\
+        export function addTo(n: Int, m: Int) -> Int = n + m\n\
+        export function run() -> Bool {\n\
+          let a = 3\n\
+          let b = 4\n\
+          let s = \"foo\" ++ \"bar\"\n\
+          let arr = [1, 2] ++ [3]\n\
+          let piped = a |> addTo(1)\n\
+          (a == 3) and (a != b) and (a < b) and (a <= 3) and (b > a) and (b >= 4) and (s == \"foobar\") and (arr[2] == 3) and (piped == 4)\n\
+        }\n";
+    let driver = "import { run } from './Mix.js';\n\
+        if (run() !== true) { console.error('run() =', run()); process.exit(1); }\n\
+        console.log('ok');\n";
+    let out = emit_and_run("Mix", "Mix", src, driver);
+    assert_eq!(out.trim(), "ok");
+    // The pipe spliced `a |> addTo(1)` into `addTo(a, 1)` (pipe-first), with no
+    // `applyTo` residue.
+    let js = emit("Mix", "Mix", src);
+    assert_has(&js, "addTo(a, 1)");
+    assert_lacks(&js, "applyTo");
+}
+
+#[test]
+fn bare_pipe_emits_direct_unary_application() {
+    // `a |> inc` (non-call right operand) lowers via the unary splice
+    // (ruling 2026-07-08) to `inc(a)` — no `applyTo` reference is ever emitted
+    // (it would be an unimported ReferenceError at runtime). Must also RUN
+    // under node.
+    let src = "module Pipe\n\
+        export function inc(n: Int) -> Int = n + 1\n\
+        export function go(a: Int) -> Int = a |> inc\n\
+        export function chained(a: Int) -> Int = a |> inc |> inc\n";
+    let js = emit("Pipe", "Pipe", src);
+    assert_has(&js, "inc(a)");
+    assert_has(&js, "inc(inc(a))");
+    assert_lacks(&js, "applyTo");
+    let driver = "import { go, chained } from './Pipe.js';\n\
+        if (go(1) !== 2 || chained(1) !== 3) { console.error('bad', go(1), chained(1)); process.exit(1); }\n\
+        console.log('ok');\n";
+    let out = emit_and_run("Pipe", "Pipe", src, driver);
+    assert_eq!(out.trim(), "ok");
+}
+
+#[test]
 fn if_in_expression_position_is_ternary() {
     let js = emit(
         "T",

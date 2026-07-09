@@ -71,8 +71,14 @@ fn precedence_add_mul() {
 
 #[test]
 fn precedence_concat_add() {
-    // `++` is looser than `+`: a ++ b + c == a ++ (b + c).
-    assert_eq!(expr_shape("a ++ b + c"), "(++ (id a) (+ (id b) (id c)))");
+    // `++` is now an OpExpr-band operator (grammar revision 2026-07-08): it
+    // parses FLAT into an `OpChain`, its operands parsed at the arithmetic
+    // level, so `b + c` is one operand. Reassociation (fixity_tests) turns this
+    // into `a ++ (b + c)` since arithmetic binds tighter than the user band.
+    assert_eq!(
+        expr_shape("a ++ b + c"),
+        "(opchain (id a) [++ (+ (id b) (id c))])"
+    );
 }
 
 #[test]
@@ -97,8 +103,14 @@ fn unary_minus_vs_subtraction() {
 
 #[test]
 fn comparison_chain_levels() {
-    // == is looser than <, which is looser than +.
-    assert_eq!(expr_shape("a < b == c"), "(== (< (id a) (id b)) (id c))");
+    // `<` and `==` are OpExpr-band operators now: they parse FLAT into a single
+    // `OpChain` (their fixities, not the grammar, order them). Reassociation
+    // (fixity_tests::builtin_comparison_binds_tighter_than_eq) groups this as
+    // `(a < b) == c` because `<` (prec 5) binds tighter than `==` (prec 4).
+    assert_eq!(
+        expr_shape("a < b == c"),
+        "(opchain (id a) [< (id b)] [== (id c)])"
+    );
 }
 
 // ==========================================================================
@@ -328,7 +340,7 @@ fn match_with_guards_and_nested_patterns() {
     assert_eq!(
         s,
         "(match (id self) \
-(arm (variant Circle (bind r)) :if (> (id r) (int 0)) => (id area)) \
+(arm (variant Circle (bind r)) :if (opchain (id r) [> (int 0)]) => (id area)) \
 (arm (variant Rect (bind w) (bind h)) => (* (id w) (id h))) \
 (arm _ => (int 0)))"
     );

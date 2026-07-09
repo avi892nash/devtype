@@ -40,6 +40,22 @@ use crate::resolve::{DefKind, Res};
 
 use flint_types::ty::{CtorParamId, Kind, Ty, TyPrinter, TyVarId, Unifier};
 
+/// The auto-imported prelude operators backed by std traits (grammar revision
+/// 2026-07-08): glyph, associativity, precedence. Precedences mirror the std
+/// `FixityDecl`s (std/Control.flint) and preserve the old grammar level order —
+/// `++` (6) tighter than the comparisons (5), tighter than `==`/`!=` (4). See
+/// [`Checker::fixity_env`]. `|>` is injected separately (it is a hole-marker
+/// operator, not a built-in Binary).
+const PRELUDE_OPS: &[(&str, flint_syntax::fixity::Assoc, u8)] = &[
+    ("==", flint_syntax::fixity::Assoc::None, 4),
+    ("!=", flint_syntax::fixity::Assoc::None, 4),
+    ("<", flint_syntax::fixity::Assoc::None, 5),
+    ("<=", flint_syntax::fixity::Assoc::None, 5),
+    (">", flint_syntax::fixity::Assoc::None, 5),
+    (">=", flint_syntax::fixity::Assoc::None, 5),
+    ("++", flint_syntax::fixity::Assoc::Right, 6),
+];
+
 // ============================================================================
 // Public output types
 // ============================================================================
@@ -227,9 +243,9 @@ fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
         names.insert(DefId(ck.synth_base + i as u32), s.name.to_string());
     }
     // Run the M2 fixity pass over each module's AST BEFORE body checking, so a
-    // user-operator chain (`a |> f`) is a real `applyTo(a, f)` call tree by the
-    // time the body checker sees it. Its `E-OP-UNKNOWN` / `E-OP-ASSOC`
-    // diagnostics are merged in here.
+    // user-operator chain (`a |> f`) is a real `f(a)` call tree by the time the
+    // body checker sees it. Its `E-OP-UNKNOWN` / `E-OP-ASSOC` /
+    // `E-OP-RESERVED` / `E-OP-DUP` diagnostics are merged in here.
     let (reassoc, op_diags) = ck.build_reassociated();
     ck.diags.extend(op_diags);
     // Slice B: check every function/let/impl-method body.
@@ -1704,6 +1720,22 @@ impl<'a> TypeCk<'a> {
     /// (`infixl 1 applyTo as |>`), (2) the module's own `FixityDecl`s, and
     /// (3) exported `FixityDecl`s of the modules it imports. Local declarations
     /// win over imported ones, which win over the prelude.
+    /// Map one of the seven operator-eligible structural glyphs to the built-in
+    /// [`BinOp`] it lowers to; any other operator symbol yields `None` (an
+    /// ordinary function-aliasing fixity). Keyed off the glyph, never a `DefId`.
+    fn builtin_binop(&self, op: Symbol) -> Option<BinOp> {
+        match &*self.sym(op) {
+            "==" => Some(BinOp::Eq),
+            "!=" => Some(BinOp::Ne),
+            "<" => Some(BinOp::Lt),
+            "<=" => Some(BinOp::Le),
+            ">" => Some(BinOp::Gt),
+            ">=" => Some(BinOp::Ge),
+            "++" => Some(BinOp::Concat),
+            _ => None,
+        }
+    }
+
     fn fixity_env(&self, mid: ModuleId) -> flint_syntax::fixity::FixityEnv {
         use flint_syntax::fixity::{Assoc, FixityEnv, OpInfo};
         let mut env: FixityEnv = HashMap::new();
@@ -1720,16 +1752,49 @@ impl<'a> TypeCk<'a> {
                 self.collect_fixity(target, true, &mut env);
             }
         }
-        // (1) prelude `|>` (overridable by an import or a local decl below only
-        // if they redefine `|>`, which no std module does).
-        // The prelude `|>` keeps its DefId-recognised check-time splice (see
-        // `is_applyto_callee`), so it declares NO hole marker here.
+        // (1) The auto-imported prelude operators. These mirror the std
+        // `FixityDecl`s (documented in std/Function.flint and std/Control.flint)
+        // and are injected here so EVERY module can use them without an explicit
+        // import — exactly as the language spec requires. `or_insert` means a
+        // local/imported decl of the same glyph still wins.
+        //
+        // `|>` is now a general hole-marker operator (`applyTo(_, ...)`): the
+        // reassociation pass performs the pipe splice via `has_hole`, so there is
+        // no DefId-based check-time special case any more.
         env.entry(self.intern("|>")).or_insert(OpInfo {
             assoc: Assoc::Left,
             prec: 1,
             function: self.intern("applyTo"),
-            has_hole: false,
+            has_hole: true,
+            builtin: None,
         });
+        // `== != < <= > >= ++` — ordinary std fixity aliases backed by the
+        // Eq / Ord / Semigroup traits (std/Control.flint). Their precedences are
+        // library-defined and documented there; they lower to the built-in
+        // `Binary` nodes the checker/emitter already handle (see
+        // `flint_syntax::fixity::OpInfo::builtin`). Old grammar level order is
+        // preserved: `++` (6) binds tighter than the comparisons (5), which bind
+        // tighter than `==`/`!=` (4); arithmetic (built-in `AddExpr`) is tighter
+        // still, `and`/`or` looser.
+        for (glyph, assoc, prec) in PRELUDE_OPS {
+            let function = match *glyph {
+                "==" => "eq",
+                "!=" => "notEq",
+                "<" => "lt",
+                "<=" => "le",
+                ">" => "gt",
+                ">=" => "ge",
+                "++" => "append",
+                _ => glyph,
+            };
+            env.entry(self.intern(glyph)).or_insert(OpInfo {
+                assoc: *assoc,
+                prec: *prec,
+                function: self.intern(function),
+                has_hole: false,
+                builtin: self.builtin_binop(self.intern(glyph)),
+            });
+        }
         // (2) this module's own fixity decls (highest priority).
         self.collect_fixity(mid, false, &mut env);
         env
@@ -1738,6 +1803,12 @@ impl<'a> TypeCk<'a> {
     /// Insert `mid`'s `FixityDecl`s into `env`. When `exported_only`, skip
     /// non-exported declarations (used for imported modules). Local declarations
     /// overwrite; imported ones use `or_insert` so locals/prelude are not lost.
+    ///
+    /// A non-std declaration of a RESERVED glyph (`== != < <= > >= ++`) is
+    /// skipped entirely: it is diagnosed `E-OP-RESERVED` by
+    /// [`Checker::validate_fixity_decls`], and honoring it (even partially —
+    /// stamping the builtin lowering while taking the user's precedence) would
+    /// be the half-shadow hijack. The prelude entry stays in force.
     fn collect_fixity(
         &self,
         mid: ModuleId,
@@ -1745,6 +1816,10 @@ impl<'a> TypeCk<'a> {
         env: &mut flint_syntax::fixity::FixityEnv,
     ) {
         use flint_syntax::fixity::{Assoc, OpInfo};
+        let is_std = {
+            let path = &self.analysis.graph.module(mid).path;
+            path == "Std" || path.starts_with("Std.")
+        };
         let ast = self.analysis.graph.ast_of(mid);
         for id in self.analysis.graph.modules[mid.0 as usize].decls.clone() {
             let decl = ast.decl(id);
@@ -1759,6 +1834,9 @@ impl<'a> TypeCk<'a> {
                 if exported_only && !decl.exported {
                     continue;
                 }
+                if !is_std && self.builtin_binop(*op).is_some() {
+                    continue; // E-OP-RESERVED (validate_fixity_decls)
+                }
                 let a = match assoc {
                     FixityAssoc::Left => Assoc::Left,
                     FixityAssoc::Right => Assoc::Right,
@@ -1770,6 +1848,7 @@ impl<'a> TypeCk<'a> {
                     prec: p,
                     function: *function,
                     has_hole: *has_hole,
+                    builtin: self.builtin_binop(*op),
                 };
                 if exported_only {
                     env.entry(*op).or_insert(info);
@@ -1791,9 +1870,14 @@ impl<'a> TypeCk<'a> {
         let mut seen: HashSet<(ErrCode, u32, u32)> = HashSet::new();
         for mi in 0..self.analysis.graph.modules.len() {
             let mid = ModuleId(mi as u32);
+            for d in self.validate_fixity_decls(mid) {
+                if seen.insert((d.code, d.primary.start, d.primary.end)) {
+                    diags.push(d);
+                }
+            }
             let env = self.fixity_env(mid);
             let mut ast = self.analysis.graph.ast_of(mid).clone();
-            for d in flint_syntax::fixity::reassociate(&mut ast, &env) {
+            for d in flint_syntax::fixity::reassociate(&mut ast, &env, self.interner) {
                 if seen.insert((d.code, d.primary.start, d.primary.end)) {
                     diags.push(d);
                 }
@@ -1801,6 +1885,61 @@ impl<'a> TypeCk<'a> {
             out.insert(mid, ast);
         }
         (out, diags)
+    }
+
+    /// Validate `mid`'s own `FixityDecl`s (each declaration is checked once, in
+    /// its DEFINING module — an imported bad declaration was already diagnosed
+    /// where it was declared):
+    ///
+    /// - `E-OP-RESERVED`: the seven operator-eligible structural glyphs
+    ///   (`== != < <= > >= ++`) are RESERVED operator symbols — they are defined
+    ///   by the standard library (Eq / Ord / Semigroup, std/Control.flint) and
+    ///   may not be redeclared by user code. Std itself must keep declaring
+    ///   them: modules are not otherwise flagged as "standard library", so the
+    ///   gate keys on the prelude module NAMESPACE — a dotted path under `Std`
+    ///   (the roots `analyze` loads `compiler/std/` under). `|>` is NOT
+    ///   reserved: only the seven built-in-lowered glyphs are.
+    /// - `E-OP-DUP`: two `FixityDecl`s in one module aliasing the same glyph
+    ///   would otherwise silently last-win.
+    fn validate_fixity_decls(&self, mid: ModuleId) -> Vec<Diagnostic> {
+        let mut diags = Vec::new();
+        let is_std = {
+            let path = &self.analysis.graph.module(mid).path;
+            path == "Std" || path.starts_with("Std.")
+        };
+        let ast = self.analysis.graph.ast_of(mid);
+        let mut declared: HashMap<Symbol, ()> = HashMap::new();
+        for id in self.analysis.graph.modules[mid.0 as usize].decls.clone() {
+            let decl = ast.decl(id);
+            let DeclKind::Fixity { op, .. } = &decl.kind else {
+                continue;
+            };
+            let glyph = self.sym(*op);
+            if !is_std && self.builtin_binop(*op).is_some() {
+                diags.push(
+                    Diagnostic::new(
+                        ErrCode::OpReserved,
+                        decl.span,
+                        format!(
+                            "the operator `{glyph}` is defined by the standard library \
+                             and cannot be redeclared"
+                        ),
+                    )
+                    .note(
+                        "`== != < <= > >= ++` are reserved operator symbols backed by \
+                         the std Eq / Ord / Semigroup traits",
+                    ),
+                );
+            }
+            if declared.insert(*op, ()).is_some() {
+                diags.push(Diagnostic::new(
+                    ErrCode::OpDup,
+                    decl.span,
+                    format!("duplicate fixity declaration for operator `{glyph}` in this module"),
+                ));
+            }
+        }
+        diags
     }
 
     // ---- body checking (slice B) ---------------------------------------

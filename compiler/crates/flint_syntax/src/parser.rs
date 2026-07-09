@@ -937,28 +937,63 @@ impl<'a> Parser<'a> {
         if self.enter_depth().is_err() {
             return Ok(self.error_expr());
         }
-        let r = self.parse_op_expr();
+        let r = self.parse_or_expr();
         self.leave_depth();
         r
     }
 
-    /// grammar `OpExpr = OrExpr (OpSym OrExpr)*` — kept FLAT.
-    fn parse_op_expr(&mut self) -> PResult<ExprId> {
-        let first = self.parse_or_expr()?;
-        if !self.at(TokenKind::OpSym) {
-            return Ok(first);
+    /// The operator symbol of the current token when it may open (or continue) an
+    /// `OpExpr` link: a user [`TokenKind::OpSym`] (carrying its interned symbol),
+    /// or one of the seven operator-eligible structural tokens
+    /// (`== != < <= > >= ++`, grammar revision 2026-07-08) whose glyph is
+    /// interned on demand. Everything else yields `None`.
+    ///
+    /// The seven structural tokens are still lexed as their own kinds (`<`/`>`
+    /// remain the generics delimiters; Gt-splitting is unchanged), but in
+    /// expression position they enter the flat `OpExpr` chain as ordinary
+    /// operator symbols, resolved through the fixities in scope like any user
+    /// operator — std defines all seven (Eq / Ord / Semigroup).
+    fn op_expr_sym(&self) -> Option<Symbol> {
+        let tok = self.peek();
+        match tok.kind {
+            TokenKind::OpSym => Some(tok.sym.expect("OpSym carries a symbol")),
+            TokenKind::EqEq => Some(self.interner.intern("==")),
+            TokenKind::NotEq => Some(self.interner.intern("!=")),
+            TokenKind::Lt => Some(self.interner.intern("<")),
+            TokenKind::Le => Some(self.interner.intern("<=")),
+            TokenKind::Gt => Some(self.interner.intern(">")),
+            TokenKind::Ge => Some(self.interner.intern(">=")),
+            TokenKind::PlusPlus => Some(self.interner.intern("++")),
+            _ => None,
         }
+    }
+
+    /// grammar `OpExpr = AddExpr (OpSym AddExpr)*` — kept FLAT.
+    ///
+    /// The user-operator level sits BETWEEN `and`/`or` (looser) and arithmetic
+    /// (tighter). It is a single flat [`ExprKind::OpChain`] over the seven
+    /// operator-eligible structural tokens AND user `OpSym`s; the M2 fixity pass
+    /// reassociates it per the fixities in scope. Line-continuation: a leading
+    /// operator (structural or user) CONTINUES the previous line (pipeline
+    /// style) — the loop deliberately does not break on `NEWLINE_BEFORE`, so all
+    /// seven participate, exactly like `|>`.
+    fn parse_op_expr(&mut self) -> PResult<ExprId> {
+        let first = self.parse_add_expr()?;
+        let Some(op) = self.op_expr_sym() else {
+            return Ok(first);
+        };
         let start = self.ast.expr(first).span;
         let mut rest = Vec::new();
-        while self.at(TokenKind::OpSym) {
+        let mut op = Some(op);
+        while let Some(sym) = op {
             let op_tok = self.bump();
-            let op = op_tok.sym.expect("OpSym carries a symbol");
-            let rhs = self.parse_or_expr()?;
+            let rhs = self.parse_add_expr()?;
             rest.push(OpLink {
-                op,
+                op: sym,
                 op_span: op_tok.span,
                 rhs,
             });
+            op = self.op_expr_sym();
         }
         let end = self.ast.expr(rest.last().unwrap().rhs).span;
         let span = start.to(end);
@@ -1006,33 +1041,8 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_and_expr(&mut self) -> PResult<ExprId> {
-        self.parse_binary_level(Self::parse_eq_expr, |k| match k {
+        self.parse_binary_level(Self::parse_op_expr, |k| match k {
             TokenKind::And => Some(BinOp::And),
-            _ => None,
-        })
-    }
-
-    fn parse_eq_expr(&mut self) -> PResult<ExprId> {
-        self.parse_binary_level(Self::parse_cmp_expr, |k| match k {
-            TokenKind::EqEq => Some(BinOp::Eq),
-            TokenKind::NotEq => Some(BinOp::Ne),
-            _ => None,
-        })
-    }
-
-    fn parse_cmp_expr(&mut self) -> PResult<ExprId> {
-        self.parse_binary_level(Self::parse_concat_expr, |k| match k {
-            TokenKind::Lt => Some(BinOp::Lt),
-            TokenKind::Le => Some(BinOp::Le),
-            TokenKind::Gt => Some(BinOp::Gt),
-            TokenKind::Ge => Some(BinOp::Ge),
-            _ => None,
-        })
-    }
-
-    fn parse_concat_expr(&mut self) -> PResult<ExprId> {
-        self.parse_binary_level(Self::parse_add_expr, |k| match k {
-            TokenKind::PlusPlus => Some(BinOp::Concat),
             _ => None,
         })
     }
@@ -2955,10 +2965,13 @@ impl<'a> Parser<'a> {
             false
         };
         self.expect(TokenKind::As, "`as` in fixity declaration")?;
-        if !self.at(TokenKind::OpSym) {
+        // The operator may be a user `OpSym` OR one of the seven
+        // operator-eligible structural tokens (`== != < <= > >= ++`, grammar
+        // revision 2026-07-08) — std declares those seven this way.
+        let Some(op) = self.op_expr_sym() else {
             return Err(self.err_here("fixity declaration must define an operator symbol"));
-        }
-        let op = self.bump().sym.expect("OpSym carries a symbol");
+        };
+        self.bump();
         self.expect_terminator();
         Ok(DeclKind::Fixity {
             assoc,

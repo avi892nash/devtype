@@ -37,6 +37,9 @@ Ord: trait<T> {
   cmp: (t0, t0) -> Ordering
 }
 Ordering: enum { Less, Equal, Greater }
+Semigroup: trait<T> {
+  append: (t0, t0) -> t0
+}
 Show: trait<T> {
   show: (t0) -> String
 }

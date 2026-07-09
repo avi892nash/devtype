@@ -7,3 +7,4 @@ export const push = (xs, value) => [...xs, value];
 export const length = (xs) => xs.length;
 export const arrayEq = (xs, ys) =>
   xs.length === ys.length && xs.every((x, i) => x === ys[i]);
+export const arrayConcat = (xs, ys) => xs.concat(ys);

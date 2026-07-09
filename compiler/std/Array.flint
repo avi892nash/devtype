@@ -1,6 +1,6 @@
 module Std.Array
 
-import Std.Control (Eq)
+import Std.Control (Eq, Semigroup)
 
 // The immutable, homogeneous sequence. Backed by JS arrays in the companion;
 // every operation returns a fresh value (no in-place mutation).
@@ -18,8 +18,17 @@ export foreign function length<T>(xs: Array<T>) -> Int
 // threaded by the runtime dictionary (M6); the signature is what M4 checks.
 export foreign function arrayEq<A>(xs: Array<A>, ys: Array<A>) -> Bool
 
+// Concatenation, backed by the companion (`a.concat(b)`), for the `++` operator.
+export foreign function arrayConcat<A>(xs: Array<A>, ys: Array<A>) -> Array<A>
+
 // Generic `Eq<Array<A>>`, hosted in the head type's module, CONDITIONAL on
 // `A: Eq` (resolved recursively over the element type).
 impl<A: Eq> Eq<Array<A>> {
   function eq(self: Array<A>, other: Array<A>) -> Bool = arrayEq(self, other)
+}
+
+// `Semigroup<Array<A>>` backs `++` for arrays. UNCONDITIONAL — array
+// concatenation does not touch the elements, so no `A: Semigroup` bound.
+impl<A> Semigroup<Array<A>> {
+  function append(self: Array<A>, other: Array<A>) -> Array<A> = arrayConcat(self, other)
 }

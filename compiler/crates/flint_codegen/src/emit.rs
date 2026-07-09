@@ -188,6 +188,18 @@ impl<'a> Emitter<'a> {
         })
     }
 
+    /// The dictionary parameter threaded into the current body for the trait
+    /// that owns `method` (e.g. `"eq"`→Eq, `"cmp"`→Ord, `"append"`→Semigroup),
+    /// when this body is bound-polymorphic in that trait. This is how the
+    /// `== != < <= > >= ++` operators, applied to a bound-generic operand, route
+    /// through the passed dictionary (`$Eq.eq(a, b)`, `$Ord.cmp(a, b)`, …) — the
+    /// same dictionary path as any trait-method call — while monomorphic uses on
+    /// primitives keep emitting native JS operators.
+    fn generic_dict(&self, method: &str) -> Option<String> {
+        let tr = self.trait_methods.get(&self.itn.intern(method))?;
+        self.dict_params.borrow().get(tr).cloned()
+    }
+
     /// Resolve the dictionary JS expression for `trait_def` at a concrete or
     /// bound type `ty`: a coherent instance (`Area_Shape`) when the head is
     /// known and has one, else the enclosing body's threaded dict param
@@ -1539,32 +1551,61 @@ impl<'a> Emitter<'a> {
             BinOp::And => format!("({l} && {r})"),
             BinOp::Or => format!("({l} || {r})"),
             BinOp::Eq | BinOp::Ne => {
-                let prim = self
-                    .head_name(s, lhs)
-                    .map(|n| PRIMS.contains(&n.as_str()))
-                    .unwrap_or(false);
-                if prim {
-                    let jop = if op == BinOp::Eq { "===" } else { "!==" };
+                let head = self.head_name(s, lhs);
+                let jop = if op == BinOp::Eq { "===" } else { "!==" };
+                if head.as_deref().map(|n| PRIMS.contains(&n)).unwrap_or(false) {
+                    // Monomorphic primitive Eq instance → native `===`/`!==`.
                     format!("({l} {jop} {r})")
-                } else {
-                    // Structural / derived eq routes through the coherent `Eq`
-                    // dictionary for the operand's head type when one exists.
-                    let dict = self.head_name(s, lhs).and_then(|h| self.eq_dict_for(&h));
-                    match dict {
-                        Some(d) => {
-                            let call = format!("{d}.eq({l}, {r})");
+                } else if let Some(d) = head.as_deref().and_then(|h| self.eq_dict_for(h)) {
+                    // Concrete non-primitive with a coherent `Eq` instance →
+                    // its static dictionary (`Eq_Point.eq(a, b)`).
+                    let call = format!("{d}.eq({l}, {r})");
+                    if op == BinOp::Eq {
+                        call
+                    } else {
+                        format!("(!{call})")
+                    }
+                } else if head.is_none() {
+                    // Bound-generic operand (`A: Eq`) → the threaded dictionary,
+                    // exactly like any other trait-method call.
+                    match self.generic_dict("eq") {
+                        Some(dict) => {
+                            let call = format!("{dict}.eq({l}, {r})");
                             if op == BinOp::Eq {
                                 call
                             } else {
                                 format!("(!{call})")
                             }
                         }
-                        None => {
-                            let jop = if op == BinOp::Eq { "===" } else { "!==" };
-                            format!("({l} {jop} {r})")
-                        }
+                        None => format!("({l} {jop} {r})"),
+                    }
+                } else {
+                    format!("({l} {jop} {r})")
+                }
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                // Bound-generic operand (`A: Ord`) → the threaded `Ord`
+                // dictionary via `cmp`, comparing the resulting `Ordering` tag.
+                // Monomorphic primitive / concrete uses keep native operators.
+                if self.head_name(s, lhs).is_none() {
+                    if let Some(dict) = self.generic_dict("cmp") {
+                        let cmp = format!("{dict}.cmp({l}, {r}).tag");
+                        return match op {
+                            BinOp::Lt => format!("({cmp} === \"Less\")"),
+                            BinOp::Le => format!("({cmp} !== \"Greater\")"),
+                            BinOp::Gt => format!("({cmp} === \"Greater\")"),
+                            BinOp::Ge => format!("({cmp} !== \"Less\")"),
+                            _ => unreachable!(),
+                        };
                     }
                 }
+                let jop = match op {
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                format!("({l} {jop} {r})")
             }
             BinOp::Concat => {
                 let is_string = self
@@ -1584,10 +1625,6 @@ impl<'a> Emitter<'a> {
                     BinOp::Mul => "*",
                     BinOp::Div => "/",
                     BinOp::Rem => "%",
-                    BinOp::Lt => "<",
-                    BinOp::Le => "<=",
-                    BinOp::Gt => ">",
-                    BinOp::Ge => ">=",
                     _ => "?",
                 };
                 format!("({l} {jop} {r})")
@@ -1598,21 +1635,12 @@ impl<'a> Emitter<'a> {
     // ---- calls ---------------------------------------------------------
 
     fn call(&self, s: Src, call_e: ExprId, callee: ExprId, args: &[ExprId]) -> String {
-        // Pipe inlining: `x |> f(a)` reassociated to `applyTo(x, f(a))`.
-        if let ExprKind::Ident(sym) = &s.ast.expr(callee).kind {
-            if self.sym(*sym) == "applyTo" && args.len() == 2 {
-                return self.pipe(s, args[0], args[1]);
-            }
-        }
+        // No `|>`/`applyTo` special case: the M2 fixity pass already performs the
+        // pipe-first splice generically (hole-marker fixity, grammar revision
+        // 2026-07-08), so `x |> f(a)` reaches codegen as an ordinary `f(x, a)`
+        // call. A bare `x |> f` reaches here as `applyTo(x, f)` and lowers like
+        // any other std call.
         self.render_call(s, call_e, callee, args, None)
-    }
-
-    fn pipe(&self, s: Src, lhs: ExprId, rhs: ExprId) -> String {
-        let first = self.expr(s, lhs);
-        match &s.ast.expr(rhs).kind {
-            ExprKind::Call { callee, args } => self.render_call(s, rhs, *callee, args, Some(first)),
-            _ => format!("{}({})", self.expr(s, rhs), first),
-        }
     }
 
     /// Render a call, optionally with an already-emitted first argument

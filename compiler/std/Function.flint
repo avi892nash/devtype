@@ -1,10 +1,14 @@
 module Std.Function
 
-// Reverse application, and the pipeline operator built on it. The M2 fixity
-// pass reassociates `x |> f` into `applyTo(x, f)` = `f(x)` (grammar cites this
-// exact declaration). `applyTo` + `|>` are part of the auto-imported prelude,
-// so every module may write `|>` without importing Std.Function.
+// Reverse application, and the pipeline operator built on it. `|>` is a
+// HOLE-MARKER fixity (grammar revision 2026-07-08): the `(_, ...)` states that
+// the left operand lands as the FIRST argument of the right-hand call, so the
+// M2 fixity pass reassociates `x |> f(a)` into `f(x, a)` (pipe-first splice) and
+// a bare `x |> f` into `applyTo(x, f)` = `f(x)`. This is the general library
+// machinery — there is no compiler special case for `|>` or `applyTo`.
+// `applyTo` + `|>` are part of the auto-imported prelude, so every module may
+// write `|>` without importing Std.Function.
 
 export function applyTo<A, B>(x: A, f: (A) -> B) -> B = f(x)
 
-export infixl 1 applyTo as |>
+export infixl 1 applyTo(_, ...) as |>

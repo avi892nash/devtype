@@ -417,9 +417,10 @@ unchanged), and its signatures print into the `.fli` indistinguishably from
 native ones — so `Module<P>`, `import(P)`, and barrels all work with zero
 special cases, and editing a `.ffi.js` **body**
 rechecks no module at all (only the hosting chunk re-emits). Purity at the
-boundary is a trust contract (the `unsafe` of Flint); `@flint/runtime`'s
-`fromNullable` is the sanctioned null firewall, and `Std.Unknown` is the
-sanctioned crossing for data of unknown shape. Full spec:
+boundary is a trust contract (the `unsafe` of Flint); a `fromNullable` one-liner
+(strict `=== null`/`undefined`, built inline in the companion) is the sanctioned
+null firewall, and `Std.Unknown` is the sanctioned crossing for data of unknown
+shape. Full spec:
 [`docs/foreign-functions.md`](foreign-functions.md).
 
 ## (e) Dynamic import & code splitting (type-safe, fallible)
@@ -755,6 +756,12 @@ keeps a 2-owner module duplicated instead of extracted.
 ---
 
 ## (i) The runtime loader (`runtime.js`)
+
+This chunk loader is the ONE piece of always-emitted JS the bundler owns; it is
+**not** the dissolved `@flint/runtime` helper package (which no longer exists —
+runtime behaviors live in std module companions, PRIM model). Its template is a
+bundler resource (it will live under `flint_bundle`, materialized in M9), not a
+package dependency.
 
 Emitted once per build. It **never throws** — a fetch failure routes into the
 typed-error channel exactly like an `Except` firewall. The actual `import()` argument is always a

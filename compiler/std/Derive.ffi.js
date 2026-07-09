@@ -1,8 +1,15 @@
 // Companion for Std.Derive foreign members (verified in M8). These back the
 // compiler-generated derive impls. `FlintRaise` (used below to signal a decode
-// failure) is a global provided by `@flint/runtime` — the exception carrier the
-// M7 codegen lowers `throws` to; the M8 companion verifier checks these exports
+// failure) is the exception carrier the codegen lowers `throws` to; it is
+// imported from the shared `Std.Prim` kernel companion so its class identity
+// matches every generated `instanceof FlintRaise` fence (PRIM model — there is
+// no `@flint/runtime` package). The M8 companion verifier checks these exports
 // against Derive.flint.
+// NOTE: the specifier is LOWERCASE — std JS deploys under lowercase names
+// (`./prim.ffi.js`, the same mirror convention as `./console.js`), so a
+// companion-to-companion import targets the DEPLOYED name, not the on-disk
+// source casing (`Prim.ffi.js`); otherwise it breaks on a case-sensitive FS.
+import { FlintRaise } from "./prim.ffi.js";
 
 export const cmpField = (a, b) => {
   if (a < b) return { tag: "Less" };

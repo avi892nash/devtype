@@ -23,6 +23,35 @@ fn std_root() -> PathBuf {
     repo_root().join("compiler/std")
 }
 
+/// Write the fake `std/` support a node-run emit resolves against (PRIM model,
+/// no `runtime.js`): the shared Std.Prim kernel companion plus the prelude
+/// prims' owning std modules. Creates `<dir>/std/`.
+fn write_std_kernel(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    std::fs::write(
+        dir.join("std/prim.ffi.js"),
+        std::fs::read_to_string(repo_root().join("compiler/std/Prim.ffi.js")).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("std/console.js"),
+        "export const println = (s) => () => { console.log(s); };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("std/number.js"),
+        "export const parseInt = (s) => { const n = Number(s); return Number.isInteger(n) ? { tag: \"Some\", _0: n } : { tag: \"None\" }; };\n\
+         export const intToString = (n) => String(n);\n\
+         export const numberToString = (n) => String(n);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("std/option.js"),
+        "export const okOr = (self, err) => (self.tag === \"Some\" ? { tag: \"Ok\", _0: self._0 } : { tag: \"Err\", _0: err });\n",
+    )
+    .unwrap();
+}
+
 fn hash(s: &str) -> u64 {
     let mut h = 1469598103934665603u64;
     for b in s.bytes() {
@@ -92,8 +121,7 @@ fn emit_and_run(name: &str, module_path: &str, src: &str, driver: &str) -> Strin
     let js = emit_module(&a, &ti, &interner, mid);
 
     std::fs::write(scratch.join(format!("{name}.js")), &js).unwrap();
-    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
-    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
+    write_std_kernel(&scratch);
     std::fs::write(scratch.join("driver.mjs"), driver).unwrap();
 
     let out = Command::new("node")
@@ -142,8 +170,7 @@ fn emit_and_run_with_std(
     let js = emit_module(&a, &ti, &interner, mid);
 
     std::fs::write(scratch.join(format!("{name}.js")), &js).unwrap();
-    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
-    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
+    write_std_kernel(&scratch);
     for (fname, contents) in std_files {
         std::fs::write(scratch.join("std").join(fname), contents).unwrap();
     }
@@ -742,7 +769,8 @@ fn option_do_block_is_flat_early_return() {
 #[test]
 fn semantic_run_under_node() {
     // Effect-free arithmetic + enums + match + records; no std imports, no
-    // runtime prims, so the module is self-contained but for `./runtime.js`.
+    // prelude prims, no kernel — so the module is FULLY self-contained and emits
+    // with ZERO imports (the PRIM-model hello-world property).
     let src = "module Calc\n\
        export enum Shape { Circle(Number), Rect(Number, Number) }\n\
        export function area(s: Shape) -> Number {\n\
@@ -769,11 +797,9 @@ fn semantic_run_under_node() {
     let mid = *a.graph.by_path.get("Calc").unwrap();
     let js = emit_module(&a, &ti, &interner, mid);
 
-    // Wire the runtime next to the emitted module (import specifier is
-    // `./runtime.js`), then drive it from a node script.
+    // A self-contained module has NO imports at all (no runtime, no std).
+    assert_lacks(&js, "import ");
     std::fs::write(scratch.join("Calc.js"), &js).unwrap();
-    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
-    std::fs::write(scratch.join("runtime.js"), runtime).unwrap();
     let driver = "import { area, classify, Circle, Rect } from './Calc.js';\n\
        import assert from 'node:assert/strict';\n\
        assert.equal(area(Circle(2)), 12);\n\
@@ -886,7 +912,7 @@ fn trycatch_runs_catches_typed_channel_but_not_panic() {
        assert.equal(safe(true), 'boom');\n\
        assert.throws(() => panicky());\n\
        console.log('OK');\n";
-    let exception_js = "import { FlintRaise } from \"../runtime.js\";\n\
+    let exception_js = "import { FlintRaise } from \"./prim.ffi.js\";\n\
        export const throw$ = (e) => { throw new FlintRaise(e); };\n";
     assert!(
         emit_and_run_with_std("TCR", "TCR", src, driver, &[("exception.js", exception_js)])
@@ -922,7 +948,7 @@ fn trycatch_runs_catches_awaited_async_rejection() {
        assert.equal(await safe(false), 'ok');\n\
        assert.equal(await safe(true), 'rejected');\n\
        console.log('OK');\n";
-    let exception_js = "import { FlintRaise } from \"../runtime.js\";\n\
+    let exception_js = "import { FlintRaise } from \"./prim.ffi.js\";\n\
        export const throw$ = (e) => { throw new FlintRaise(e); };\n";
     assert!(
         emit_and_run_with_std("ATC", "ATC", src, driver, &[("exception.js", exception_js)])
@@ -959,22 +985,7 @@ fn trycatch_runs_qmark_err_lands_in_catch() {
     assert!(emit_and_run("QTC", "QTC", src, driver).contains("OK"));
 }
 
-// ============================================================================
-// Runtime package — its own node --test suite, wired into cargo test.
-// ============================================================================
-
-#[test]
-fn runtime_node_test_suite() {
-    let runtime_dir = repo_root().join("runtime");
-    let out = Command::new("node")
-        .arg("--test")
-        .current_dir(&runtime_dir)
-        .output()
-        .expect("node must be installed to run the @flint/runtime test suite");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "runtime `node --test` failed.\nSTDOUT:{stdout}\nSTDERR:{stderr}"
-    );
-}
+// The `@flint/runtime` package (and its standalone `node --test` suite) is gone
+// (PRIM model): the kernel now lives in `compiler/std/Prim.ffi.js` and is
+// exercised behaviorally by the try/catch, `!`-panic, and Geo-firewall node
+// runs above (FlintRaise / FlintPanic / normalizeRaise all cross real node).

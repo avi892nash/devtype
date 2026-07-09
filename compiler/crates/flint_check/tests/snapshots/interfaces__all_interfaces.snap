@@ -240,6 +240,13 @@ impl<A: Ord> Ord<Option<A>> {
   function cmp(self: Option<A>, other: Option<A>) -> Ordering
 }
 
+========== Std.Prim ==========
+interface Std.Prim
+
+export type FlintRaise
+export type FlintPanic
+export function normalizeRaise<A>(e: A) -> A
+
 ========== Std.Promise ==========
 interface Std.Promise
 

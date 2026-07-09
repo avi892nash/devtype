@@ -4,7 +4,14 @@
 // NOTE: throwing/rejecting INSIDE these function bodies is legal and expected —
 // the Flint side declares Except-shaped returns and the compiler-generated
 // firewall (in the glue, not here) reifies failures into Err(JsError).
-import { Some, None, fromNullable, unit } from "@flint/runtime";
+//
+// PRIM model (docs/proposals/js-alignment-revision.md item 12): there is no
+// `@flint/runtime` package. A companion builds the tiny tagged shapes INLINE —
+// `Some(x)` is `{ tag: "Some", _0: x }`, `None` is `{ tag: "None" }`, `unit` is
+// `undefined` — exactly as the emitter does; the null firewall `fromNullable`
+// is a one-liner (strict `=== null`/`undefined`, never `== null`).
+const fromNullable = (x) =>
+  x === null || x === undefined ? { tag: "None" } : { tag: "Some", _0: x };
 
 // Load-time-pure `const` object; its PROPERTIES are mutated only inside
 // Effect thunks / async work (mutation at CALL time is the trust
@@ -37,7 +44,7 @@ export const watchPosition = (onFix) => () =>
   });                             // the returned watch id IS the GeoWatch — opaque, non-null
 
 // foreign function clearWatch(w: GeoWatch) -> Effect<Unit>
-export const clearWatch = (w) => () => { navigator.geolocation.clearWatch(w); return unit; };
+export const clearWatch = (w) => () => { navigator.geolocation.clearWatch(w); return undefined; };
 
 // foreign let lastKnown: Effect<Option<Coords>>   — the JS export IS the thunk.
 // fromNullable is the sanctioned null firewall: strict ===, never == null.

@@ -76,7 +76,7 @@ and a `try { … } catch (e: E) { … }` block discharges it to `Result`. The sh
 (`safeShow`; an evil `toString` cannot throw inside the catch):
 
 ```js
-// @flint/runtime
+// std/prim.ffi.js — the Std.Prim kernel companion (the shared identity source)
 function normalizeRaise(e) {
   if (e instanceof FlintPanic || e instanceof FlintRaise) throw e;
   throw new FlintRaise(new JsError(safeShow(e)));
@@ -210,7 +210,7 @@ export async function locate() -> Coords throws JsError {   // colored: direct c
 ```js
 import { currentPosition as __ffi_currentPosition,
          distanceMeters } from "./Geo.ffi.js";
-import { normalizeRaise } from "./runtime.js";
+import { normalizeRaise } from "./std/prim.ffi.js";
 
 // generated glue: async-function wrapper — sync throws, rejections, and
 // non-promise returns all become one typed FlintRaise rejection.
@@ -243,7 +243,7 @@ the wrappers is pure — invariant A holds in dev too):
 
 ```js
 import { distanceMeters as $f$distanceMeters } from "./Geo.ffi.js";
-import { $ffi, $num, $recordOf } from "@flint/runtime/dev";
+import { $ffi, $num, $recordOf } from "./std/prim.ffi.js";
 const distanceMeters = $ffi("App.Geo.distanceMeters", $f$distanceMeters,
                             $num, [$recordOf("lat", "lon", "accuracy"),
                                    $recordOf("lat", "lon", "accuracy")]);

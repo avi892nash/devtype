@@ -338,6 +338,45 @@ fn trycatch_on_pure_call_is_pure() {
     assert!(has(&codes("trypure", src), "E-TRY-PURE"));
 }
 
+#[test]
+fn trycatch_on_pure_fn_value_is_pure() {
+    // A call through a first-class FUNCTION VALUE whose type is provably pure
+    // (`throws: None`) must fire `E-TRY-PURE` just like a direct pure call — the
+    // callee's TYPE, not its resolution kind, decides. (Deferred Batch C fix:
+    // the fn-value path used to `note_unresolved_call()` unconditionally and
+    // wrongly suppress `E-TRY-PURE`.)
+    let src = "module M\n\
+        export function pure1(n: Int) -> Int = n\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   let g = pure1\n\
+        \x20   g(1)\n\
+        \x20 } catch (e: String) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert!(has(&codes("trypure_fnval", src), "E-TRY-PURE"));
+}
+
+#[test]
+fn trycatch_on_throwing_fn_value_discharges() {
+    // The dual: a fn value whose TYPE carries `throws String` still discharges
+    // against the catch frame (no `E-TRY-PURE`, no `E-THROWS-CTX`), so a
+    // first-class `throws` callee cannot launder its color OR spuriously trip
+    // the pure-try lint.
+    let src = "module M\n\
+        export function thrower() -> Int throws String = 0\n\
+        export function caller() -> Int {\n\
+        \x20 try {\n\
+        \x20   let g = thrower\n\
+        \x20   g()\n\
+        \x20 } catch (e: String) {\n\
+        \x20   0\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("trypure_fnval_throws", src);
+}
+
 // ---------------------------------------------------------------------------
 // `try { } catch (e: T) { }` block-expression (generalized-effects v5)
 // ---------------------------------------------------------------------------

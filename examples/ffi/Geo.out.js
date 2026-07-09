@@ -1,5 +1,5 @@
 // Generated from module App.Geo by flint_codegen (M7).
-import { normalizeRaise } from "./runtime.js";
+import { normalizeRaise } from "./std/prim.ffi.js";
 import { currentPosition as __ffi_currentPosition, watchPosition, clearWatch, lastKnown, distanceMeters } from "./Geo.ffi.js";
 
 async function currentPosition(timeoutMs) {

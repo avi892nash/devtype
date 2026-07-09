@@ -1,8 +1,9 @@
-// Shared runtime: error helpers + the async-chunk loader (single, unified shape).
-export class JsError { constructor(msg) { this.message = msg; } }
-export class FlintPanic { constructor(r) { this.result = r; } }
-export function intToString(n) { return String(n); }
-export function println(s) { console.log(s); }
+// The async-chunk LOADER — the one always-emitted bundler asset (M9). It is NOT
+// a runtime package: std helpers (println, intToString, …) live in their std
+// module companions and are bundled per chunk (PRIM model). The loader needs
+// only the shared `JsError` carrier for the ImportError channel, imported by
+// identity from the Std.Prim kernel companion.
+import { JsError } from "./std/prim.ffi.js";
 
 let MANIFEST = null;
 let REMOTES = [];

@@ -3,7 +3,10 @@
 // App.Editor.Api.Doc is type-only at runtime -> erased; `layout` is private and
 // tree-shaken (no live cross-module use). The chunk file name matches its
 // canonical ModulePath (deterministic), not a renamed facet.
-import { println, intToString } from "../runtime.js";
+// PRIM model: std helpers come from their owning std module companions (bundled
+// into the chunk), not a runtime package.
+import { println } from "../std/console.js";
+import { intToString } from "../std/number.js";
 
 function mount(root, doc) {
   return () => { println(`mounting editor for doc ${intToString(doc.id)}`); };

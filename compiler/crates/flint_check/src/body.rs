@@ -1378,12 +1378,19 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 return self.apply_direct(ast, site, callee, d, args, span);
             }
         }
-        // The callee did not resolve to a concrete signature (an unresolved
-        // free-function/trait-method name, or a first-class function value): its
-        // `throws` effect is not modelled here, so if we are inside a try block
-        // it counts as a possibly-throwing call rather than `E-TRY-PURE`.
-        self.note_unresolved_call();
+        // The callee did not resolve to a concrete Decl signature. Infer its
+        // function TYPE and let its `throws` effect drive the try/catch rules
+        // exactly like the record-field call path: a concrete `Ty::Fn` carries
+        // the real color, so `apply_fn` (below, `color = true`) discharges a
+        // `throws Some` against the enclosing catch frame, and a provably-pure
+        // `throws: None` fn value discharges NOTHING — so `E-TRY-PURE` fires for
+        // `try { g(1) } catch (e) { ... }` when `g : (Int) -> Int`. Only a
+        // genuinely UNKNOWN callee type (a type variable / error) may throw in a
+        // way we cannot see, and defuses `E-TRY-PURE` (permissive, as before).
         let f = self.infer(ast, callee);
+        if matches!(self.zonk(&f), Ty::Var(_) | Ty::Error) {
+            self.note_unresolved_call();
+        }
         self.apply_fn(&f, args, ast, span)
     }
 

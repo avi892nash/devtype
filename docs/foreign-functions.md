@@ -261,9 +261,12 @@ error: 1 error, 0 warnings (rechecked: App.Clock only — App.Clock.fli unchange
 
 Static `import` declarations in a companion fall into three classes:
 
-1. **`"@flint/runtime"`** — sanctioned, side-effect-free by definition, rewritten
-   at bundle time to the build's emitted runtime module (never duplicated). This
-   is where `Some`/`None`/`Ok`/`Err`/`fromNullable`/... live (§4).
+1. **Std companion helpers** — a relative import of a std module's own
+   companion, e.g. `./std/prim.ffi.js` for the panic/raise kernel
+   (`FlintRaise`/`FlintPanic`/`normalizeRaise`/`JsError`), sanctioned and
+   side-effect-free by definition. There is no `@flint/runtime` package (PRIM
+   model, §4): `Some`/`None`/`Ok`/`Err`/`unit` are built INLINE as their tagged
+   shapes, and every other helper lives in the std module that owns it.
 2. **Bare/npm/`node:` specifiers** — governed by `flint.json externals[]`
    `sideEffects` (default **effectful**), never shaken or reordered when
    effectful.
@@ -467,27 +470,35 @@ Violating any obligation is unsound *in exactly one file* — the audit surface 
 | `Unknown` (`Std.Unknown`) | any JS value whatsoever, including `null`/`undefined` — the ONE type with no representation constraint; decode before use |
 | `foreign type T<…>` | any JS value except `null`/`undefined`; opaque; not mutated after crossing (or mutators are `Effect` ops) |
 | generic param `t` | opaque — pass through untouched (parametricity) |
-| `JsError` | instance of the runtime `JsError` class (`new JsError(msg)` / `toJsError(e)`) |
+| `JsError` | instance of the kernel `JsError` class (`new JsError(msg)` / `toJsError(e)`), imported from `./std/prim.ffi.js` |
 
-### `@flint/runtime` — the companion-author helper API
+### Companion-author helpers — the PRIM model
 
-So JS authors never hand-build tags wrong:
+There is **no `@flint/runtime` package** (PRIM model,
+docs/proposals/js-alignment-revision.md item 12). Every runtime behavior lives
+in the std module that owns it and is tree-shaken like user code. A companion
+builds the simple tagged shapes INLINE (exactly as the emitter does) and imports
+only the irreducible kernel — the panic/raise channels and their normalization
+glue — from the single shared `Std.Prim` companion, so `instanceof` fences
+compare against ONE class identity:
 
 ```js
+// The tiny tagged shapes: build them inline, no import needed.
+//   Some(x) => { tag: "Some", _0: x }      None => { tag: "None" }
+//   Ok(x)   => { tag: "Ok",   _0: x }      Err(e) => { tag: "Err", _0: e }
+//   unit    => undefined
+// The null firewall is a one-liner (strict === only, never `== null`, so the
+// `document.all` HTML fossil is not misread as absent):
+const fromNullable = (x) =>
+  x === null || x === undefined ? { tag: "None" } : { tag: "Some", _0: x };
+
+// The kernel — shared by identity across every emitted module:
 import {
-  Some, None,            // Option: Some(x) => {tag:"Some",_0:x}; None is a shared frozen singleton
-  Ok, Err,               // Result constructors
-  fromNullable,          // T | null | undefined -> Option-rep   (THE sanctioned null firewall)
-  toNullable,            // Option-rep -> T | null               (for calling null-based JS APIs)
-  unit,                  // the Unit value (undefined), for explicit returns
-  variant,               // (tag, ...payload) => {tag,_0,_1,...}   positional enum ctor (escape hatch)
-  recordVariant,         // (tag, fields)     => {tag, ...fields}  record-payload variant
-  mkEffect,              // (impure0aryFn) => Effect-rep (identity; documents intent, dev-asserts arity 0)
   JsError, toJsError,    // error normalization for glue that builds Result values itself
   reifyJsError, safeShow,// the generated firewall's catch path (§6): reify a JS throw/rejection
                          // to Err(JsError), with total (never-throwing) stringification
   FlintTrustError,       // FlintPanic subclass raised by --dev trust-boundary assertions (§7)
-} from "@flint/runtime";
+} from "./std/prim.ffi.js";
 ```
 
 Operational definitions (load-bearing, so implementations cannot drift):
@@ -495,10 +506,9 @@ Operational definitions (load-bearing, so implementations cannot drift):
 - `fromNullable(x) = (x === null || x === undefined) ? None : Some(x)` —
   **strict equality only**. The obvious `x == null` would also treat
   `document.all` (loosely `== null`, the last living HTML fossil) as absent.
-- `toJsError(e)` — if `e instanceof Error`, wraps it into a `JsError`
-  **preserving message, stack, and cause**; otherwise `new JsError(String(e))`.
-  For glue that reifies its own failures as *data* (`Result` values built with
-  `Ok`/`Err`).
+- `toJsError(e)` — if `e instanceof JsError` returns it unchanged, otherwise
+  `new JsError(safeShow(e))`. For glue that reifies its own failures as *data*
+  (`Result` values built with the inline `Ok`/`Err` shapes).
 - `reifyJsError(e)` — the shared catch path of every **generated** binding
   firewall (§6): re-throws `FlintPanic` (panics are never data), otherwise
   returns `Err(new JsError(safeShow(e)))`. All three wrapper templates funnel
@@ -506,20 +516,19 @@ Operational definitions (load-bearing, so implementations cannot drift):
 - `safeShow(v)` — a TOTAL stringifier: never throws, even on values whose
   `toString`/`Symbol.toPrimitive` would — an evil `toString` cannot throw
   inside a catch handler.
-- `FlintPanic` is exported by the runtime for **emitted code and dev wrappers
+- `FlintPanic` is exported by the kernel for **emitted code and dev wrappers
   only** — glue must never throw it; the panic channel belongs to `!` and the
   boundary assertions. The same scope applies to `reifyJsError` and
   `FlintTrustError` (its subclass): they exist for generated firewalls and
-  `--dev` wrappers; glue reifying its own failures uses `Ok`/`Err`/`toJsError`.
+  `--dev` wrappers; glue reifying its own failures uses the inline
+  `Ok`/`Err` shapes plus `toJsError`.
 
-`variant`/`recordVariant` are not name-checked at build time, but dev-mode
-assertions validate the produced `tag` against the declared enum's variant set.
 Preferred pattern for a module's *own* enums: pass Flint constructor functions IN
-as parameters, or keep boundary types simple (`Option`/`Result`/records).
+as parameters, or keep boundary types simple (`Option`/`Result`/records) and
+build their shapes inline.
 
-The `"@flint/runtime"` specifier resolves to the build's emitted runtime at bundle
-time and to the published npm package under plain `node` (so companions are
-unit-testable outside a Flint build).
+The `./std/prim.ffi.js` kernel is an ordinary relative companion import, so a
+companion stays unit-testable outside a Flint build under plain `node`.
 
 ### The null firewall
 
@@ -690,12 +699,12 @@ the firewall in the glue between the Flint-facing symbol and the verified
 companion export — wrapper generation runs AFTER export verification, keyed on
 the Flint signature (§3) — using the identical templates from
 [`docs/monads-and-effects.md`](monads-and-effects.md) §4. Throw-colored
-paths funnel through `@flint/runtime`'s `normalizeRaise(e)` (never re-wraps
+paths funnel through the `Std.Prim` kernel's `normalizeRaise(e)` (never re-wraps
 `FlintPanic`/`FlintRaise`; stringifies with the total `safeShow`); the
 Effect shape funnels through `reifyJsError(e)`:
 
 ```js
-// @flint/runtime — shared by every generated glue wrapper
+// std/prim.ffi.js — the shared kernel companion every generated glue wrapper imports
 function normalizeRaise(e) {
   if (e instanceof FlintPanic || e instanceof FlintRaise) throw e;
   throw new FlintRaise(new JsError(safeShow(e)));
@@ -807,7 +816,7 @@ never existed**.
 ```js
 // dev emit (release emits the plain named import instead)
 import { parseDate as $f$parseDate, now as $f$now } from "./Date.ffi.js";
-import { $ffi, $int, $optOf, $effOf, $opaque } from "@flint/runtime/dev";
+import { $ffi, $int, $optOf, $effOf, $opaque } from "./std/prim.ffi.js";
 
 const parseDate = $ffi("App.Date.parseDate", $f$parseDate, $optOf($opaque));
 const now       = $ffi("App.Date.now",       $f$now,       $effOf($int));
@@ -845,8 +854,8 @@ What is checked:
   the binding and prescribing "declare `throws JsError`". The lie is loud at the
   boundary in dev, instead of undefined behavior far away.
 - **The null-firewall diagnostic**: `null`/`undefined` where an `Option` tag was
-  expected → *"raw null crossed the FFI boundary — return Some/None (use
-  fromNullable from \"@flint/runtime\")"*.
+  expected → *"raw null crossed the FFI boundary — return Some/None (build the
+  tags inline, or use a `fromNullable` one-liner: strict `=== null`/`undefined`)"*.
 - **Immutability enforcement (dev freeze)**: record/tuple/array **arguments**
   whose static type is a Flint data shape are shallowly `Object.freeze`d on the
   way into glue. Flint itself never mutates, so the freeze is semantically

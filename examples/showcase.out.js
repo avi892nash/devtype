@@ -1,5 +1,8 @@
 // Generated from module Showcase by flint_codegen (M7).
-import { FlintRaise, JsError, intToString, normalizeRaise, numberToString, okOr, parseInt, println } from "./runtime.js";
+import { println } from "./std/console.js";
+import { intToString, numberToString, parseInt } from "./std/number.js";
+import { okOr } from "./std/option.js";
+import { FlintRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
 import { jsonParse as __ffi_jsonParse, fetchRemote as __ffi_fetchRemote } from "./Showcase.ffi.js";
 import { first, fold } from "./std/array.js";
 import { Ref } from "./std/ref.js";

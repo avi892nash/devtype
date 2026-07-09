@@ -276,11 +276,17 @@ Each `import(P)` site is a chunk boundary; a failed chunk fetch is an `Err`,
 never an unhandled rejection. Chunk naming/prefetch policy lives in
 `flint.json`, not in the code.
 
-## 15. The runtime (`@flint/runtime`)
+## 15. The runtime (there is none — the PRIM model)
 
-The entire runtime is ~300 lines of dependency-free JS: the `Some/None/Ok/Err`
-constructors, `FlintRaise`/`FlintPanic`, `normalizeRaise` (the FFI failure
-normalizer), `safeShow` (total stringifier), `fromNullable` (the null/undefined
-boundary), and the loader used by split chunks. There is no scheduler, no
-virtual machine, no class hierarchy — compiled Flint is ordinary JavaScript
-that happens to have been proven safe before it was emitted.
+There is **no `@flint/runtime` package** (docs/proposals/js-alignment-revision.md
+item 12). Every runtime behavior lives in the std module that owns it and is
+tree-shaken like user code: `Some/None/Ok/Err` are emitted inline, `println` is
+`Std.Console`, `parseInt`/`intToString` are `Std.Number`, and so on. The one
+irreducible kernel — `FlintRaise`/`FlintPanic`/`normalizeRaise` (+ the `JsError`
+carrier and total `safeShow` stringifier), which need shared class identity for
+the try/catch fence and the FFI firewall — is the ~30-line companion of a tiny
+`Std.Prim` module (`std/prim.ffi.js`). The split-chunk loader is separately
+bundler-emitted (M9). There is no scheduler, no virtual machine, no class
+hierarchy — compiled Flint is ordinary JavaScript that happens to have been
+proven safe before it was emitted, and a hello-world bundle contains only what
+it uses.

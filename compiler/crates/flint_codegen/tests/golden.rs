@@ -20,7 +20,7 @@ use std::process::Command;
 
 use flint_base::Interner;
 use flint_check::{analyze, check_types, Config};
-use flint_codegen::emit_module;
+use flint_codegen::{emit_module, emit_project};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -268,17 +268,36 @@ fn assert_structural(emitted: &str, golden: &str, allowlist: &[&str], label: &st
 // Node harness
 // ============================================================================
 
-/// Write the shared fake `std/` + runtime the golden and emit both resolve.
+/// Write the shared fake `std/` the golden and emit both resolve. There is no
+/// `runtime.js` any more (PRIM model): the kernel is `std/prim.ffi.js` and each
+/// prelude prim comes from its owning std module (`std/console.js`, …).
 fn write_support(dir: &Path) {
     std::fs::create_dir_all(dir.join("std")).unwrap();
-    // The real runtime, plus a `fetchRemote` export (the golden imports it from
-    // the runtime; the emit imports it from the companion — both behaviours
-    // coincide, so exporting it here serves the golden without affecting mine).
-    let mut runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
-    runtime.push_str(
-        "\nexport const fetchRemote = async (raw) => ({ id: 1, name: raw, email: { tag: \"None\" } });\n",
-    );
-    std::fs::write(dir.join("runtime.js"), runtime).unwrap();
+    // The shared Std.Prim kernel companion (FlintRaise/FlintPanic/JsError/
+    // normalizeRaise) — the single source of the `instanceof` fence identity.
+    std::fs::write(
+        dir.join("std/prim.ffi.js"),
+        std::fs::read_to_string(repo_root().join("compiler/std/Prim.ffi.js")).unwrap(),
+    )
+    .unwrap();
+    // Prelude prims live in their owning std module's emitted JS.
+    std::fs::write(
+        dir.join("std/console.js"),
+        "export const println = (s) => () => { console.log(s); };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("std/number.js"),
+        "export const parseInt = (s) => { const n = Number(s); return Number.isInteger(n) ? { tag: \"Some\", _0: n } : { tag: \"None\" }; };\n\
+         export const intToString = (n) => String(n);\n\
+         export const numberToString = (n) => String(n);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("std/option.js"),
+        "export const okOr = (self, err) => (self.tag === \"Some\" ? { tag: \"Ok\", _0: self._0 } : { tag: \"Err\", _0: err });\n",
+    )
+    .unwrap();
     // Std.Array (first, fold) and Std.Ref (Ref namespace object).
     std::fs::write(
         dir.join("std/array.js"),
@@ -391,13 +410,17 @@ fn showcase_semantic_equivalence() {
 }
 
 fn write_geo_support(dir: &Path) {
-    std::fs::create_dir_all(dir).unwrap();
-    let runtime = std::fs::read_to_string(repo_root().join("runtime/index.js")).unwrap();
-    std::fs::write(dir.join("runtime.js"), runtime).unwrap();
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    // The Std.Prim kernel companion supplies `normalizeRaise` (+ FlintRaise/
+    // FlintPanic/JsError) the generated async firewall imports.
+    std::fs::write(
+        dir.join("std/prim.ffi.js"),
+        std::fs::read_to_string(repo_root().join("compiler/std/Prim.ffi.js")).unwrap(),
+    )
+    .unwrap();
     // A test companion: real haversine `distanceMeters`, a `currentPosition`
     // that REJECTS (to exercise the normalizeRaise firewall), and stubs for the
-    // rest. Imports from the local runtime (not the "@flint/runtime" bare
-    // specifier the hand-written companion uses).
+    // rest.
     std::fs::write(
         dir.join("Geo.ffi.js"),
         "export const currentPosition = async (timeoutMs) => { throw new Error(\"denied\"); };\n\
@@ -466,4 +489,96 @@ fn geo_semantic_equivalence() {
         mine.contains(r#""loc":"rejected:Error: denied"#),
         "firewall mismatch: {mine}"
     );
+}
+
+// ============================================================================
+// Import-specifier casing (the deployed-lowercase ruling)
+// ============================================================================
+//
+// Deployed std JS filenames are LOWERCASE (the mirror convention:
+// `./std/console.js`, `./std/prim.ffi.js`). On-disk SOURCE companions keep the
+// `C.flint` <-> `C.ffi.js` casing, so a PascalCase specifier would resolve on
+// case-insensitive macOS and break on a case-sensitive deploy target. These
+// checks make such a specifier fail CI everywhere.
+
+/// Every relative import specifier appearing in `src` (single- or
+/// double-quoted, `import … from "…"` form).
+fn import_specifiers(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let Some(idx) = line.find(" from ") else {
+            continue;
+        };
+        if !line.trim_start().starts_with("import ") {
+            continue;
+        }
+        let rest = &line[idx + 6..];
+        let rest = rest.trim_start();
+        let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            continue;
+        };
+        if let Some(end) = rest[1..].find(q) {
+            out.push(rest[1..1 + end].to_string());
+        }
+    }
+    out
+}
+
+fn assert_std_specifiers_lowercase(specs: &[String], label: &str) {
+    for s in specs {
+        // Std-targeting: the emitted `./std/...` mirror path, or (inside a
+        // companion) a sibling companion `./x.ffi.js`. User companions like
+        // `./Showcase.ffi.js` mirror the SOURCE filename and are exempt.
+        let std_targeting =
+            s.starts_with("./std/") || s.ends_with(".ffi.js") && label.starts_with("std companion");
+        if std_targeting {
+            assert_eq!(
+                *s,
+                s.to_lowercase(),
+                "{label}: std-targeting import specifier `{s}` must be lowercase (deployed names are lowercase)"
+            );
+        }
+    }
+}
+
+#[test]
+fn emitted_std_import_specifiers_are_lowercase() {
+    // Representative emit: the full project (Showcase + App.Geo + every std
+    // module the analysis discovered).
+    let cfg = Config::load(&repo_root().join("flint.json")).unwrap().0;
+    let interner = Interner::new();
+    let roots = vec![
+        repo_root().join("examples"),
+        repo_root().join("compiler/std"),
+    ];
+    let a = analyze(&cfg, &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let mut checked = 0;
+    for (module, js) in emit_project(&a, &ti, &interner) {
+        let specs = import_specifiers(&js);
+        assert_std_specifiers_lowercase(&specs, &format!("emitted module {module}"));
+        checked += specs.len();
+    }
+    assert!(checked > 0, "no import specifiers were scanned");
+}
+
+#[test]
+fn std_companion_relative_imports_are_lowercase() {
+    let std_dir = repo_root().join("compiler/std");
+    let mut scanned = 0;
+    for entry in std::fs::read_dir(&std_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if !name.ends_with(".ffi.js") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap();
+        let specs: Vec<String> = import_specifiers(&src)
+            .into_iter()
+            .filter(|s| s.starts_with("./") || s.starts_with("../"))
+            .collect();
+        assert_std_specifiers_lowercase(&specs, &format!("std companion {name}"));
+        scanned += 1;
+    }
+    assert!(scanned > 0, "no std companions were scanned");
 }

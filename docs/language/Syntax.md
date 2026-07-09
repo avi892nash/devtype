@@ -688,9 +688,11 @@ export const currentPosition = (ms) => new Promise(/* … may reject … */);
 ```
 
 Companion exports are **verified at compile time**; the companion's top level
-must be declarations-only (preserving tree-shaking); `@flint/runtime` provides
-`Some/None/Ok/Err/fromNullable` so hand-written JS builds correct Flint
-values. An `Except`-shaped return gets its catch/reject firewall generated in
+must be declarations-only (preserving tree-shaking). There is no `@flint/runtime`
+package (PRIM model): a companion builds `Some/None/Ok/Err` and a `fromNullable`
+one-liner inline, and imports only the panic/raise kernel from the shared
+`Std.Prim` companion (`./std/prim.ffi.js`). An `Except`-shaped return gets its
+catch/reject firewall generated in
 the glue — the companion may throw and reject freely.
 
 ## Keywords

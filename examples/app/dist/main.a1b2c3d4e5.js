@@ -2,7 +2,8 @@
 // Hand-readable ESM. The type-only import of App.Editor.Api is ERASED (no import line).
 // ImportError (Std.Import) is type-only at runtime -> no import edge.
 import { renderHome } from "./shared.ui.7c1d9e2f0a.js";
-import { JsError, println, intToString } from "./runtime.js";
+// The chunk loader stays bundler-emitted (M9); std helpers (println, JsError, …)
+// are bundled from their std companions, not a runtime package (PRIM model).
 import { __flintImport, __flintInitManifest } from "./runtime.js";
 import manifest from "./manifest.json" with { type: "json" };   // `with`, not the removed `assert`
 

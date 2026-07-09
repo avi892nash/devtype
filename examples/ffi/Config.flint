@@ -17,7 +17,8 @@ foreign function parseJsonRaw(s: String) -> Unknown throws JsError   // implemen
 export type AppConfig = { export port: Int, export host: String }
 
 // The compiler traverses the keys and generates the straight-line
-// throws-colored decoder (u.int("port") field by field). Custom
+// throws-colored decoder, decoding each field with the free Std.Unknown
+// accessors (`u |> field("port") |> asInt`, field by field). Custom
 // wire formats are what hand-written impls are for.
 derive impl Decode<AppConfig>       // decode : (Unknown) -> AppConfig throws DecodeError
 

@@ -422,10 +422,11 @@ propagates (normative).** A Flint callback passed INTO a wrapped binding may
 panic via `!`; that panic is a JS throw that would otherwise be caught and
 laundered into `Err`. Every generated catch handler therefore re-throws
 panics first, and error stringification uses `safeShow` (a total stringifier
-in `@flint/runtime`; an evil `toString` cannot throw inside the catch):
+in the `Std.Prim` kernel companion; an evil `toString` cannot throw inside the
+catch):
 
 ```js
-// @flint/runtime — shared by every generated glue wrapper
+// std/prim.ffi.js — the shared kernel companion every generated glue wrapper imports
 function normalizeRaise(e) {
   if (e instanceof FlintPanic || e instanceof FlintRaise) throw e;  // never re-wrap
   throw new FlintRaise(new JsError(safeShow(e)));       // total stringifier
@@ -587,8 +588,8 @@ silently discarded. In-flight panics are re-thrown out-of-band so the crash
 channel stays loud rather than becoming an unhandled-rejection log line:
 
 ```js
-// @flint/runtime
-const Async_run = (m) => () => {
+// std/promise.ffi.js — Std.Promise companion (`Promise.run : Promise<Unit> -> Effect<Unit>`)
+const run = (m) => () => {
   m().catch((e) => { setTimeout(() => { throw e; }, 0); });  // FlintPanic in flight => loud crash
 };
 ```

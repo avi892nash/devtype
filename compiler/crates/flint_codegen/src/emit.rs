@@ -23,9 +23,11 @@ use flint_types::ty::Ty;
 
 use crate::names::{decode_escapes, dict_name, js_ident, js_string, template_run};
 
-/// Prelude value primitives the `@flint/runtime` package implements directly;
-/// when an emitted body references one, it is imported from `./runtime.js`
-/// (matching the consolidated golden `examples/showcase.out.js`).
+/// Prelude value primitives that resolve to a std module member but ride the
+/// prelude (no source `import`), so the emitter must synthesize their import
+/// from the OWNING std module's JS when a body references one. These are plain
+/// std functions now — there is no `@flint/runtime` package (PRIM model,
+/// docs/proposals/js-alignment-revision.md item 12). See [`Emitter::prim_home`].
 const RUNTIME_PRIMS: &[&str] = &[
     "println",
     "parseInt",
@@ -33,10 +35,6 @@ const RUNTIME_PRIMS: &[&str] = &[
     "numberToString",
     "okOr",
 ];
-
-/// Runtime constructor helpers imported when an Option/Result constructor is
-/// used first-class (not immediately applied / not the `None` singleton).
-const RUNTIME_CTORS: &[&str] = &["Some", "Ok", "Err"];
 
 /// The nominal head names treated as JS primitives for `==`/`++` lowering.
 const PRIMS: &[&str] = &["Int", "Number", "String", "Bool", "Char"];
@@ -55,8 +53,11 @@ pub struct Emitter<'a> {
     itn: &'a Interner,
     /// Per-function fresh-temp counter (`_r0`, `_r1`, …).
     tmp: Cell<u32>,
-    /// Names to import from `./runtime.js` for the module currently emitting.
-    runtime_used: RefCell<BTreeSet<String>>,
+    /// Synthesized prelude/kernel imports for the module currently emitting:
+    /// JS module specifier -> the set of names to import from it. Kernel members
+    /// come from the shared `./std/prim.ffi.js` companion; prelude prims come
+    /// from their owning std module (`./std/console.js`, …).
+    extra_imports: RefCell<BTreeMap<String, BTreeSet<String>>>,
     /// `(module, value-name) -> DefId`.
     value_def: HashMap<(ModuleId, Symbol), DefId>,
     /// `DefId -> index into ti.typed.decls`.
@@ -118,7 +119,7 @@ impl<'a> Emitter<'a> {
             ti,
             itn,
             tmp: Cell::new(0),
-            runtime_used: RefCell::new(BTreeSet::new()),
+            extra_imports: RefCell::new(BTreeMap::new()),
             value_def,
             decl_tables,
             variant_names,
@@ -150,8 +151,55 @@ impl<'a> Emitter<'a> {
         format!("_r{n}")
     }
 
-    fn use_runtime(&self, name: &str) {
-        self.runtime_used.borrow_mut().insert(name.to_string());
+    /// The JS import specifier a prelude/kernel member is imported FROM. Kernel
+    /// members share the one `Std.Prim` companion (by identity); the prelude
+    /// prims come from their owning std module's emitted JS (same `./std/<mod>.js`
+    /// mirror scheme as any std import). `None` for a non-prim name.
+    ///
+    /// DEFERRED (M9): these specifiers are ROOT-RELATIVE by M7 convention — an
+    /// emitted module is assumed to sit beside a `std/` directory. M9's bundler
+    /// materializes the real output layout and rewrites specifiers depth-aware;
+    /// a NESTED module (`App.Editor.Mount`) is NOT runnable from raw emit until
+    /// then. Do not add depth logic here.
+    fn prim_home(name: &str) -> Option<&'static str> {
+        Some(match name {
+            "FlintRaise" | "FlintPanic" | "normalizeRaise" | "JsError" => "./std/prim.ffi.js",
+            "println" => "./std/console.js",
+            "parseInt" | "intToString" | "numberToString" => "./std/number.js",
+            "okOr" => "./std/option.js",
+            _ => return None,
+        })
+    }
+
+    /// Record that the current module references a prelude/kernel member, so an
+    /// `import { name } from "<home>"` line is synthesized. A std module that
+    /// OWNS a prim references it locally (no self-import).
+    fn use_prim(&self, name: &str) {
+        let Some(home) = Self::prim_home(name) else {
+            return;
+        };
+        if home == self.cur_module_specifier() {
+            return;
+        }
+        self.extra_imports
+            .borrow_mut()
+            .entry(home.to_string())
+            .or_default()
+            .insert(name.to_string());
+    }
+
+    /// The `./std/<mod>.js` specifier the current module would be imported by
+    /// (its own mirror path), used to suppress a prim self-import.
+    fn cur_module_specifier(&self) -> String {
+        let segs: Vec<String> = self
+            .a
+            .graph
+            .module(self.cur_mid())
+            .path
+            .split('.')
+            .map(|s| s.to_lowercase())
+            .collect();
+        format!("./{}.js", segs.join("/"))
     }
 
     /// The module a def belongs to.
@@ -261,7 +309,7 @@ impl<'a> Emitter<'a> {
 
     /// Emit one module to a JS ES-module string.
     pub fn emit_module(&self, mid: ModuleId) -> String {
-        self.runtime_used.borrow_mut().clear();
+        self.extra_imports.borrow_mut().clear();
         self.referenced_defs.borrow_mut().clear();
         self.referenced_ns.borrow_mut().clear();
         self.cur_module.set(mid.0);
@@ -333,21 +381,24 @@ impl<'a> Emitter<'a> {
         self.emit_foreign_import(mid, ast, &decls, &mut module_imports, &mut exports);
         self.emit_imports(mid, &mut module_imports);
 
-        // Header + runtime import + module imports + body + exports.
+        // Header + synthesized prelude/kernel imports + module imports + body +
+        // exports. A module that uses NOTHING from std (`export function main()
+        // -> Unit { }`) emits with ZERO imports — there is no runtime line.
         let mut out = String::new();
         out.push_str(&format!(
             "// Generated from module {} by flint_codegen (M7).\n",
             self.a.graph.module(mid).path
         ));
-        let rt = self.runtime_used.borrow();
-        if !rt.is_empty() {
-            let names: Vec<String> = rt.iter().cloned().collect();
+        let extra = self.extra_imports.borrow();
+        for (home, names) in extra.iter() {
+            let names: Vec<String> = names.iter().cloned().collect();
             out.push_str(&format!(
-                "import {{ {} }} from \"./runtime.js\";\n",
-                names.join(", ")
+                "import {{ {} }} from \"{}\";\n",
+                names.join(", "),
+                home
             ));
         }
-        drop(rt);
+        drop(extra);
         for imp in &module_imports {
             out.push_str(imp);
             out.push('\n');
@@ -428,6 +479,10 @@ impl<'a> Emitter<'a> {
 
     /// Mirror a dotted module path to a relative JS specifier: `Std.Array` ->
     /// `./std/array.js` (segments lowercased, joined by `/`).
+    ///
+    /// DEFERRED (M9): root-relative by M7 convention (no `../` depth awareness
+    /// for the importing module's own nesting). M9's bundler materializes and
+    /// rewrites real paths; do not change this logic here.
     fn mirror_path(&self, path: &[PathSeg]) -> String {
         let segs: Vec<String> = path
             .iter()
@@ -756,7 +811,7 @@ impl<'a> Emitter<'a> {
         if throws.is_none() && !*is_async {
             return;
         }
-        self.use_runtime("normalizeRaise");
+        self.use_prim("normalizeRaise");
         let jsn = js_ident(&self.sym(*name));
         let ps: Vec<String> = params.iter().map(|p| js_ident(&self.sym(p.name))).collect();
         let args = ps.join(", ");
@@ -847,7 +902,7 @@ impl<'a> Emitter<'a> {
         out: &mut Vec<String>,
         ind: usize,
     ) {
-        self.use_runtime("FlintRaise");
+        self.use_prim("FlintRaise");
         let caught = self.fresh();
         push(out, ind, "try {");
         self.emit_block_tail(s, try_block, out, ind + 1);
@@ -1406,7 +1461,7 @@ impl<'a> Emitter<'a> {
             Some(Resolution::Direct(d)) => self.value_name(d),
             _ => {
                 if RUNTIME_PRIMS.contains(&name.as_str()) {
-                    self.use_runtime(&name);
+                    self.use_prim(&name);
                 }
                 js_ident(&name)
             }
@@ -1416,7 +1471,7 @@ impl<'a> Emitter<'a> {
     fn value_name(&self, d: DefId) -> String {
         let name = self.def_name(d);
         if RUNTIME_PRIMS.contains(&name.as_str()) {
-            self.use_runtime(&name);
+            self.use_prim(&name);
         } else {
             // Record every value reference: cross-module names drive named
             // imports, same-module ones mark a foreign member live. (A
@@ -1446,13 +1501,16 @@ impl<'a> Emitter<'a> {
         match name {
             "None" => "{ tag: \"None\" }".into(),
             "JsError" => {
-                // The reified JS failure class lives in the runtime.
-                self.use_runtime("JsError");
+                // The reified JS failure class lives in the shared Std.Prim
+                // kernel companion (imported by identity).
+                self.use_prim("JsError");
                 "JsError".into()
             }
-            _ if RUNTIME_CTORS.contains(&name) => {
-                self.use_runtime(name);
-                name.to_string()
+            // A first-class Option/Result constructor (referenced, not applied)
+            // emits its variant-construction arrow INLINE — the emitter already
+            // knows the shape, so no import is needed (PRIM model).
+            "Some" | "Ok" | "Err" => {
+                format!("(_0) => ({{ tag: {}, _0 }})", js_string(name))
             }
             _ => js_ident(name),
         }
@@ -1522,7 +1580,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn unwrap(&self, s: Src, _e: ExprId, inner: ExprId) -> String {
-        self.use_runtime("FlintPanic");
+        self.use_prim("FlintPanic");
         let ok_tag = match self.head_name(s, inner).as_deref() {
             Some("Option") => "Some",
             _ => "Ok",
@@ -1687,7 +1745,7 @@ impl<'a> Emitter<'a> {
                     }
                     _ => {
                         if RUNTIME_PRIMS.contains(&name.as_str()) {
-                            self.use_runtime(&name);
+                            self.use_prim(&name);
                         }
                         format!("{}({})", js_ident(&name), arg_strs.join(", "))
                     }
@@ -1734,10 +1792,10 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     _ => {
-                        // A permissive UFCS whose method name is a runtime prim
-                        // (`x.okOr(e)`) binds the free runtime function.
+                        // A permissive UFCS whose method name is a prelude prim
+                        // (`x.okOr(e)`) binds the free std function.
                         if RUNTIME_PRIMS.contains(&mname.as_str()) {
-                            self.use_runtime(&mname);
+                            self.use_prim(&mname);
                             let mut all = vec![self.expr(s, *base)];
                             all.extend(arg_strs);
                             format!("{mname}({})", all.join(", "))
@@ -1804,7 +1862,7 @@ impl<'a> Emitter<'a> {
         dicts
     }
 
-    /// A UFCS call `base.f(args)` resolving to a direct value `f`: a runtime
+    /// A UFCS call `base.f(args)` resolving to a direct value `f`: a prelude
     /// prim binds the free function; a std/foreign member is namespaced by the
     /// receiver's nominal type (`acc.modify(g)` -> `Ref.modify(acc, g)`); a
     /// same-module free function stays `f(base, args)`.
@@ -1820,7 +1878,7 @@ impl<'a> Emitter<'a> {
         let mut all = vec![self.expr(s, base)];
         all.extend(args);
         if RUNTIME_PRIMS.contains(&name.as_str()) {
-            self.use_runtime(&name);
+            self.use_prim(&name);
             return format!("{name}({})", all.join(", "));
         }
         if self.def_module(d) != self.cur_mid() {
@@ -1848,7 +1906,7 @@ impl<'a> Emitter<'a> {
             }
             "None" => "{ tag: \"None\" }".into(),
             "JsError" => {
-                self.use_runtime("JsError");
+                self.use_prim("JsError");
                 format!("new JsError({})", args.join(", "))
             }
             _ => format!("{}({})", js_ident(name), args.join(", ")),
@@ -1958,7 +2016,7 @@ impl<'a> Emitter<'a> {
         };
         match s.tables.qmark_targets.get(&e) {
             Some(QMarkTarget::Throw) => {
-                self.use_runtime("FlintRaise");
+                self.use_prim("FlintRaise");
                 push(
                     out,
                     ind,

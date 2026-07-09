@@ -71,7 +71,18 @@ fn print_opchain_flat() {
 }
 
 #[test]
-fn print_interpolation_reconstructs() {
+fn print_template_interpolation_reconstructs() {
+    // Interpolation lives in backtick templates now (revision 2026-07-08); the
+    // printer reconstructs the template byte-identically.
+    let (printed, s1, s2) = print_and_reparse_expr("`a ${x + 1} b`");
+    assert_eq!(printed, "`a ${x + 1} b`");
+    assert_eq!(s1, s2);
+}
+
+#[test]
+fn print_plain_string_dollar_brace_is_inert() {
+    // A `${…}` in a plain string is inert text and round-trips verbatim as a
+    // single string literal (no interpolation).
     let (printed, s1, s2) = print_and_reparse_expr("\"a ${x + 1} b\"");
     assert_eq!(printed, "\"a ${x + 1} b\"");
     assert_eq!(s1, s2);
@@ -104,13 +115,8 @@ fn print_do_block() {
 
 #[test]
 fn print_lambda() {
-    // The printer emits the NEW JS arrow form (revision 2026-07-08), even for
-    // lambdas written with the old `|a, b|` surface — both parse to the same
-    // node.
-    assert_prints("|x| x + 1", "(x) => x + 1");
-    assert_prints("|| 42", "() => 42");
-    assert_prints("|acc, s: Int| acc + s", "(acc, s: Int) => acc + s");
-    // The new arrow surface round-trips to itself.
+    // The printer emits the JS arrow form (revision 2026-07-08); the arrow
+    // surface round-trips to itself. (The old `|a, b|` surface no longer parses.)
     assert_prints("(x) => x + 1", "(x) => x + 1");
     assert_prints("() => 42", "() => 42");
     assert_prints("(acc, s: Int) => acc + s", "(acc, s: Int) => acc + s");

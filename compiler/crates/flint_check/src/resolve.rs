@@ -21,9 +21,10 @@
 //!
 //! ## M3 resolution scope (documented)
 //!
-//! There is no type checker yet, so UFCS method calls (`x.asInt()`), record
-//! field accesses, pattern bindings, lambda/`let` locals, and prelude functions
-//! cannot be fully resolved without types. M3 therefore resolves and *checks*:
+//! There is no type checker yet, so free-function trait-method calls
+//! (`asInt(u)`), record field accesses, pattern bindings, lambda/`let` locals,
+//! and prelude functions cannot be fully resolved without types. M3 therefore
+//! resolves and *checks*:
 //!
 //! - every `import` (the module and each selected item must exist / be
 //!   visible / not sealed-out) — unresolved ⇒ diagnostic;
@@ -34,8 +35,8 @@
 //!
 //! Free *value* identifiers in bodies are resolved to a `DefId` when they name
 //! a known module-level binding or import (recorded for M4), but an unknown
-//! lowercase identifier is assumed to be a local/param/UFCS/prelude name and is
-//! NOT an error — that judgement needs the checker. This keeps M3's "examples
+//! lowercase identifier is assumed to be a local/param/free-function/prelude
+//! name and is NOT an error — that judgement needs the checker. This keeps M3's "examples
 //! resolve with zero diagnostics" honest without pretending to type-check.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1245,7 +1246,6 @@ fn push_children(kind: &ExprKind, stack: &mut Vec<ExprId>) {
         | ExprKind::Unwrap(e)
         | ExprKind::Paren(e)
         | ExprKind::Pure(e)
-        | ExprKind::TryExpr(e)
         | ExprKind::Await(e) => stack.push(*e),
         ExprKind::Call { callee, args } => {
             stack.push(*callee);

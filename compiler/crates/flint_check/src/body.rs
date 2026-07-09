@@ -13,8 +13,8 @@
 //!
 //! Signatures are mandatory but bodies mention many names with no declared
 //! signature — prelude functions (`println`, `intToString`), foreign helpers,
-//! and UFCS methods imported only by receiver convention. Consistent with M3's
-//! stance ("an unknown lowercase identifier is assumed local/param/UFCS/prelude
+//! and trait methods called as free functions (`area(s)`). Consistent with M3's
+//! stance ("an unknown lowercase identifier is assumed local/param/free-function/prelude
 //! and is NOT an error"), the checker is **permissive**: an unresolved name is
 //! typed as a fresh variable and never diagnosed. A diagnostic is emitted only
 //! when a *known* signature or type is contradicted. This is what lets the full
@@ -199,9 +199,6 @@ pub(crate) struct BodyChecker<'a, 'b> {
     /// The `?`-propagation boundary stack (§6): the declaration body, each
     /// `do` block, and each lambda are hard barriers, innermost last.
     boundaries: Vec<Boundary>,
-    /// Depth of enclosing `try` operands: while > 0 a directly-discharged
-    /// `throws` call is legal (its color is being fenced), not `E-THROWS-CTX`.
-    in_try: u32,
     /// Stack of enclosing `try { } catch (e: T) { }` TRY blocks (innermost
     /// last). While checking a try block, a throwable effect (a sync `throws`
     /// call, an `await` of an async-`throws` callee, or a `?` unwrap-or-throw)
@@ -231,6 +228,14 @@ struct CatchFrame {
     /// `throws` call, an `await` of an async-`throws` callee, or a catch-form
     /// `?`). A try block that saw none is `E-TRY-PURE`.
     saw_throwable: bool,
+    /// Whether the try block contains a call whose effect could NOT be resolved
+    /// (a foreign/derived/trait-method free call, or a call through an unknown
+    /// function value). Such a callee may throw — its effect signature is not
+    /// yet modelled here — so a try block that saw one is NOT `E-TRY-PURE` (it
+    /// stays permissive, exactly as the retired `try expr` form did; see the
+    /// `None` arm rationale in the old `infer_tryexpr`, revisited at M8). Only a
+    /// try block whose calls are ALL provably pure is `E-TRY-PURE`.
+    saw_unresolved: bool,
 }
 
 /// One `?`-propagation boundary on the stack (`docs/monads-and-effects.md` §6).
@@ -300,7 +305,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             is_async,
             throws,
             boundaries: vec![Boundary::Function],
-            in_try: 0,
             catch_frames: Vec::new(),
             call_effects: HashMap::new(),
             diags: Vec::new(),
@@ -651,10 +655,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.defer(e, DeferKind::Unwrap);
                 let ot = self.infer(ast, inner);
                 self.unwrap_bang(&ot, span)
-            }
-            ExprKind::TryExpr(inner) => {
-                self.defer(e, DeferKind::TryExpr);
-                self.infer_tryexpr(ast, e, inner, span)
             }
             ExprKind::TryCatch {
                 try_block,
@@ -1230,6 +1230,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             _ => {
                 self.infer_lenient(ast, args);
                 self.tables.resolutions.insert(site, Resolution::Unknown);
+                self.note_unresolved_call();
                 return self.fresh();
             }
         };
@@ -1277,9 +1278,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         if matches!(self.zexp(callee_e), Ty::Var(_) | Ty::Error) {
             return;
         }
-        if self.in_try > 0 {
-            return;
-        }
         // Inside a `try { } catch (e: T) { }` block, the catch is the handler:
         // the throwing call is legal iff its error type equals `T` (after alias
         // expansion, no widening), and either way it is discharged HERE — it
@@ -1293,9 +1291,10 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 ErrCode::ThrowsCtx,
                 span,
                 format!(
-                    "this call throws `{}`, but the enclosing function is colored `throws {}`; the error types must match (convert with `.mapErr` inside a `try`)",
+                    "this call throws `{}`, but the enclosing function is colored `throws {}`; the error types must match (handle it in a `try {{ ... }} catch (e: {}) {{ ... }}` block, converting with `mapErr` there)",
                     self.print(callee_e),
-                    self.print(&caller_e)
+                    self.print(&caller_e),
+                    self.print(callee_e)
                 ),
             ),
             None => self.emit(
@@ -1318,6 +1317,15 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     /// re-raises" / "this `?` would throw"). Returns whether a frame handled
     /// the effect — the caller then skips the function-color rules, because
     /// inside the try block the catch is the handler, never the signature.
+    /// Record that a call inside the current try block had an UNRESOLVED effect
+    /// (permissive callee). Such a callee may throw, so it defuses `E-TRY-PURE`
+    /// without asserting a concrete `throws` color. No-op outside a try block.
+    fn note_unresolved_call(&mut self) {
+        if let Some(frame) = self.catch_frames.last_mut() {
+            frame.saw_unresolved = true;
+        }
+    }
+
     fn catch_frame_discharge(&mut self, callee_e: &Ty, span: Span, raises: &str) -> bool {
         let Some(frame) = self.catch_frames.last_mut() else {
             return false;
@@ -1370,6 +1378,11 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 return self.apply_direct(ast, site, callee, d, args, span);
             }
         }
+        // The callee did not resolve to a concrete signature (an unresolved
+        // free-function/trait-method name, or a first-class function value): its
+        // `throws` effect is not modelled here, so if we are inside a try block
+        // it counts as a possibly-throwing call rather than `E-TRY-PURE`.
+        self.note_unresolved_call();
         let f = self.infer(ast, callee);
         self.apply_fn(&f, args, ast, span)
     }
@@ -1468,238 +1481,42 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
         }
 
-        // Only a *concrete* receiver (nominal ctor or record) drives UFCS /
-        // trait-method resolution. An unknown receiver (a fresh var, a `throws`
-        // hole, a trait constructor parameter, a tuple, …) stays permissive so
-        // module-member calls (`m.mount(...)`) and deferred receivers do not
-        // spuriously mis-resolve.
-        if !matches!(bz, Ty::Ctor { .. } | Ty::Record { .. }) {
-            self.infer_lenient(ast, args);
-            self.tables.resolutions.insert(site, Resolution::Unknown);
-            return self.fresh();
-        }
-
-        // (2)+(3) Global function (UFCS) or trait-method candidate search.
-        let cands = self.method_candidates(&bz, name);
-        match cands.len() {
-            1 => {
-                let c = &cands[0].clone();
-                let res = c.resolution();
-                self.tables.resolutions.insert(field_node, res.clone());
-                self.tables.resolutions.insert(site, res);
-                let (fn_ty, obl) = self.instantiate_fn(site, &c.sig);
-                let throws = match &fn_ty {
-                    Ty::Fn { throws, .. } => throws.as_deref().cloned(),
-                    _ => None,
-                };
-                let ret = self.apply_fn_receiver(&fn_ty, base, &base_ty, args, ast, span);
-                self.finish_call(site, c.sig.is_async, throws, span);
-                self.discharge_obligations(site, &obl, span);
-                // A trait method resolves by the presence of a `(trait, head)`
-                // row, but that row is CONDITIONAL on the receiver's type
-                // arguments (`auto_bounds`). The trait item's own signature does
-                // not carry those bounds (they live on the instance, not the
-                // method), so verify them here: a derived `Encode<Pair>` provides
-                // `.encode()` on every `Pair<_, _>`, but `Pair<(Int) -> Int, Int>`
-                // has no instance because its function-typed argument is not
-                // `Encode`.
-                if let MethodKind::Trait { trait_def, .. } = c.kind {
-                    let recv = self.zonk(&base_ty);
-                    if let InstanceCheck::No = self.has_instance(trait_def, &recv) {
-                        self.emit(
-                            ErrCode::NoInstance,
-                            span,
-                            format!(
-                                "the type `{}` does not implement `{}`",
-                                self.print(&recv),
-                                self.cx.head_name(trait_def)
-                            ),
-                        );
-                    }
-                }
-                if c.sig.is_async {
-                    self.make_promise(ret)
-                } else {
-                    ret
-                }
-            }
-            0 => {
-                // No candidate. A *record* receiver missing the named field, or
-                // a *scalar* receiver (`Int`, `String`, …), is a hard error; on
-                // enums / foreign / opaque nominal types (`Json`, `Module<P>`, …)
-                // UFCS methods are a foreign/prelude convention with no Flint
-                // signature, so stay permissive.
-                self.infer_lenient(ast, args);
-                let scalar_recv = matches!(&bz, Ty::Ctor { head, .. } if self.cx.is_scalar(*head));
-                if (self.record_fields(&bz).is_some() || scalar_recv)
-                    && !self.has_any_field(&bz, name)
-                {
-                    self.emit(
-                        ErrCode::UnknownField,
-                        span,
-                        format!(
-                            "no method or field `{}` on type `{}`",
-                            self.cx.interner.resolve(name),
-                            self.print(&bz)
-                        ),
-                    );
-                }
-                self.tables.resolutions.insert(site, Resolution::Unknown);
-                self.fresh()
-            }
-            _ => {
-                self.infer_lenient(ast, args);
-                self.emit(
-                    ErrCode::AmbiguousMethod,
+        // UFCS / trait-method call resolution was REMOVED (revision
+        // 2026-07-08): `x.m(args)` is ONLY a record field access — a field
+        // holding a function (handled above) — never a disguised
+        // free-function or trait-method call. Std usage is free functions
+        // resolved by receiver type (`area(s)`) plus the `|>` pipe.
+        //
+        // On a receiver whose shape is KNOWN — a record missing the named
+        // field, or a scalar (`Int`, `String`, …) — this is a hard
+        // unknown-field error whose help points at the free-function + pipe
+        // form. On an opaque / foreign nominal (`Json`, `Module<P>`, `GeoWatch`,
+        // an enum, or a still-unknown receiver) member access has no Flint
+        // signature to check, so it stays permissive (module-view members and
+        // foreign methods lower to plain JS `.` access).
+        self.infer_lenient(ast, args);
+        let scalar_recv = matches!(&bz, Ty::Ctor { head, .. } if self.cx.is_scalar(*head));
+        if (self.record_fields(&bz).is_some() || scalar_recv) && !self.has_any_field(&bz, name) {
+            let m = self.cx.interner.resolve(name).to_string();
+            self.diags.push(
+                Diagnostic::new(
+                    ErrCode::UnknownField,
                     span,
-                    format!(
-                        "ambiguous method `{}` on `{}`: multiple candidates",
-                        self.cx.interner.resolve(name),
-                        self.print(&bz)
-                    ),
-                );
-                self.tables.resolutions.insert(site, Resolution::Unknown);
-                self.fresh()
-            }
+                    format!("no field `{m}` on type `{}`", self.print(&bz)),
+                )
+                .note("method-call (UFCS) syntax was removed: `x.m(args)` is record field access only")
+                .help(format!(
+                    "if `{m}` is a free function taking this value, call it directly — `{m}(receiver, ...)` — or pipe it: `receiver |> {m}(...)`"
+                )),
+            );
         }
+        self.tables.resolutions.insert(site, Resolution::Unknown);
+        self.note_unresolved_call();
+        self.fresh()
     }
 
     /// Apply a UFCS function type, unifying its first parameter with the
     /// receiver and the rest with `args`.
-    fn apply_fn_receiver(
-        &mut self,
-        f: &Ty,
-        _base: ExprId,
-        base_ty: &Ty,
-        args: &[ExprId],
-        ast: &Ast,
-        span: Span,
-    ) -> Ty {
-        let fz = self.zonk(f);
-        match fz {
-            Ty::Fn { params, ret, .. } => {
-                let params = normalize_params(params);
-                if params.is_empty() {
-                    self.emit(ErrCode::Arity, span, "method takes no receiver".to_string());
-                    return *ret;
-                }
-                self.unify(base_ty, &params[0], span);
-                let rest = &params[1..];
-                if rest.len() != args.len() {
-                    self.emit(
-                        ErrCode::Arity,
-                        span,
-                        format!(
-                            "this method call passes {} argument(s), but expects {}",
-                            args.len(),
-                            rest.len()
-                        ),
-                    );
-                    for a in args {
-                        self.infer(ast, *a);
-                    }
-                    return *ret;
-                }
-                for (a, p) in args.iter().zip(rest.iter()) {
-                    self.check(ast, *a, p);
-                }
-                *ret
-            }
-            _ => {
-                for a in args {
-                    self.infer(ast, *a);
-                }
-                self.fresh()
-            }
-        }
-    }
-
-    /// Collect UFCS + trait-method candidates for `name` on receiver `bz`.
-    fn method_candidates(&self, bz: &Ty, name: Symbol) -> Vec<MethodCand> {
-        let mut out: Vec<MethodCand> = Vec::new();
-        let base_head = bz.head_ctor();
-        // Global functions named `name` whose first param matches the receiver.
-        if let Some(defs) = self.cx.fns_by_name.get(&name) {
-            for &d in defs {
-                if let Some(Signature::Fn(sig)) = self.cx.sigs.get(&d) {
-                    if self.first_param_matches(sig, base_head) {
-                        out.push(MethodCand {
-                            sig: sig.clone(),
-                            kind: MethodKind::Direct(d),
-                        });
-                    }
-                }
-            }
-        }
-        // Trait methods named `name`, when an instance exists for the receiver
-        // head or the receiver is a bound generic variable.
-        if let Some(ms) = self.cx.methods_by_name.get(&name) {
-            for &(trait_def, idx) in ms {
-                if let Some(Signature::Trait(tsig)) = self.cx.sigs.get(&trait_def) {
-                    if let Some(item) = tsig.items.get(idx) {
-                        let (has, inst, bidx) = self.trait_applies(trait_def, bz, base_head);
-                        if has {
-                            out.push(MethodCand {
-                                sig: item.sig.clone(),
-                                kind: MethodKind::Trait {
-                                    trait_def,
-                                    method: item.name,
-                                    instance: inst,
-                                    bound_index: bidx,
-                                },
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        // De-duplicate a trait method that is also reachable as a plain function
-        // is not possible here (distinct sources); keep as-is.
-        out
-    }
-
-    fn first_param_matches(&self, sig: &FnSig, base_head: Option<DefId>) -> bool {
-        let Some(p0) = sig.params.first() else {
-            return false;
-        };
-        match p0 {
-            Ty::Var(_) | Ty::Error => true,
-            Ty::Ctor { head, .. } => match base_head {
-                Some(h) => h == *head,
-                None => true, // receiver unknown: allow
-            },
-            Ty::Tuple(_) | Ty::Record { .. } | Ty::Fn { .. } | Ty::CtorParam { .. } => {
-                base_head.is_none()
-            }
-        }
-    }
-
-    /// Whether `trait_def` applies to receiver `bz`, returning the concrete
-    /// instance key and/or the satisfying bound index.
-    fn trait_applies(
-        &self,
-        trait_def: DefId,
-        bz: &Ty,
-        base_head: Option<DefId>,
-    ) -> (bool, Option<(DefId, DefId)>, Option<usize>) {
-        if let Some(h) = base_head {
-            if self.cx.instances.contains_key(&(trait_def, h)) {
-                return (true, Some((trait_def, h)), None);
-            }
-            if self.is_derivable_class(trait_def) && self.cx.is_scalar(h) {
-                return (true, None, None);
-            }
-        }
-        if let Ty::Var(v) = bz {
-            if let Some(bs) = self.bounds.get(v) {
-                if let Some(i) = bs.iter().position(|t| *t == trait_def) {
-                    return (true, None, Some(i));
-                }
-            }
-        }
-        (false, None, None)
-    }
-
     fn record_field_fn(&self, bz: &Ty, name: Symbol) -> Option<(Ty, bool)> {
         let fields = self.record_fields(bz)?;
         for (fname, fty, _vis) in fields {
@@ -2495,60 +2312,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         self.fresh()
     }
 
-    /// `try e` / `try await e`: discharge a `throws E` color into
-    /// `Result<T, E>`. `E-TRY-PURE` if the operand is not a throwing call.
-    fn infer_tryexpr(&mut self, ast: &Ast, node: ExprId, operand: ExprId, span: Span) -> Ty {
-        self.in_try += 1;
-        let (payload, eff, shape) = match ast.expr(operand).kind.clone() {
-            ExprKind::Await(inner) => {
-                // `try await e`: the await's rejection is caught into `Err`.
-                let it = self.infer(ast, inner);
-                let eff = self.effect_of_expr(ast, inner);
-                (self.unwrap_promise(&it), eff, TryShape::Await)
-            }
-            _ => {
-                let ot = self.infer(ast, operand);
-                let eff = self.effect_of_expr(ast, operand);
-                (ot, eff, TryShape::Sync)
-            }
-        };
-        self.in_try -= 1;
-        self.tables.try_shapes.insert(node, shape);
-        match eff {
-            // A resolved throwing call: discharge its color into `Result<T, E>`.
-            Some((_, Some(er))) => {
-                let e = self.zexp(&er);
-                self.make_result(payload, e)
-            }
-            // A resolved, genuinely non-throwing call: `E-TRY-PURE`.
-            Some((_, None)) => {
-                self.emit(
-                    ErrCode::TryPure,
-                    span,
-                    "`try` operand is not a throwing call; there is no `throws` color to discharge"
-                        .to_string(),
-                );
-                payload
-            }
-            // An unresolved / permissive operand: the callee has no recorded
-            // effect because it resolved to nothing with a Flint `throws`
-            // signature. This is the case for a *foreign* callee (its effects
-            // live in the companion `.js`, not yet modelled here) or a
-            // *derive-generated* callee (synthesized without a body). We stay
-            // permissive BY DESIGN rather than emit `E-TRY-PURE`: assuming such
-            // a callee is non-throwing would wrongly reject legitimate
-            // `try foreignThatThrows()`. Revisited at M8, when companion
-            // verification makes foreign effect signatures total and this arm
-            // can distinguish a genuinely-pure foreign callee from a throwing
-            // one; until then `try` on an unresolved callee discharges into a
-            // fresh error type.
-            None => {
-                let e = self.fresh();
-                self.make_result(payload, e)
-            }
-        }
-    }
-
     /// `try { .. } catch (e: T) { .. }` (grammar `TryCatchExpr`). Shaped like
     /// `if`/`else`: both blocks produce the same type. The try block is a
     /// handler fence — a throwable call inside it is legal even in an uncolored
@@ -2575,11 +2338,12 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             catch_ty: catch_ty.clone(),
             ty_span: ast.type_(catch_ty_id).span,
             saw_throwable: false,
+            saw_unresolved: false,
         });
         let try_ty = self.check_block(ast, try_block, Some(&result));
         let frame = self.catch_frames.pop().expect("frame pushed above");
         self.unify(&result, &try_ty, try_block.span);
-        if !frame.saw_throwable {
+        if !frame.saw_throwable && !frame.saw_unresolved {
             self.emit(
                 ErrCode::TryPure,
                 span,
@@ -2602,12 +2366,11 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     /// frame handles it (then the plain payload flows and the catch receives
     /// the rejection).
     fn infer_await(&mut self, ast: &Ast, node: ExprId, inner: ExprId, span: Span) -> Ty {
-        if !self.is_async && self.in_try == 0 {
+        if !self.is_async {
             self.emit(
                 ErrCode::TypeMismatch,
                 span,
-                "`await` is only allowed inside an `async` function (or a `try await` discharge)"
-                    .to_string(),
+                "`await` is only allowed inside an `async` function".to_string(),
             );
         }
         let inner_ty = self.infer(ast, inner);
@@ -2638,12 +2401,10 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 // yield the plain payload — at runtime the rejection arrives as
                 // a thrown `FlintRaise` inside the native try, so the emitted
                 // fence already routes it to the catch. A still-unresolved
-                // error type stays permissive (same rule as call coloring),
-                // and a legacy `try` operand keeps its own discharge.
+                // error type stays permissive (same rule as call coloring).
                 let er_z = self.zexp(er);
                 let concrete = !matches!(er_z, Ty::Var(_) | Ty::Error);
                 let frame_handled = concrete
-                    && self.in_try == 0
                     && self.catch_frame_discharge(er, span, "awaiting this call re-raises");
                 if frame_handled || self.throws_matches(er) {
                     (payload, false)
@@ -2715,8 +2476,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         // A lambda is ALSO a hard `throws` boundary: an enclosing `try`/`catch`
         // does NOT reach into a nested lambda body (a throwable call there is
         // E-THROWS-CTX against the lambda's own — uncolored — signature). Fence
-        // the try state off for the duration of the body, restoring after.
-        let saved_in_try = std::mem::take(&mut self.in_try);
+        // the catch frames off for the duration of the body, restoring after.
         let saved_catch = std::mem::take(&mut self.catch_frames);
         let body_ty = match &ret_expected {
             Some(r) => {
@@ -2725,7 +2485,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             }
             None => self.infer(ast, body),
         };
-        self.in_try = saved_in_try;
         self.catch_frames = saved_catch;
         self.boundaries.pop();
         self.pop_scope();
@@ -3669,41 +3428,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 Ty::Var(v)
             }
             TypeKind::Error => Ty::Error,
-        }
-    }
-}
-
-/// A UFCS / trait-method candidate for a method call.
-#[derive(Clone)]
-struct MethodCand {
-    sig: FnSig,
-    kind: MethodKind,
-}
-#[derive(Clone)]
-enum MethodKind {
-    Direct(DefId),
-    Trait {
-        trait_def: DefId,
-        method: Symbol,
-        instance: Option<(DefId, DefId)>,
-        bound_index: Option<usize>,
-    },
-}
-impl MethodCand {
-    fn resolution(&self) -> Resolution {
-        match &self.kind {
-            MethodKind::Direct(d) => Resolution::Direct(*d),
-            MethodKind::Trait {
-                trait_def,
-                method,
-                instance,
-                bound_index,
-            } => Resolution::TraitMethod {
-                trait_def: *trait_def,
-                method: *method,
-                instance: *instance,
-                bound_index: *bound_index,
-            },
         }
     }
 }

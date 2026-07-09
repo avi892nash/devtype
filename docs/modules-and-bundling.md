@@ -32,7 +32,7 @@ export function login(user: String) -> Option<Session> {
   if isEmpty(user) { None } else { Some(Session { user, token: mint(user) }) }
 }
 
-function mint(user: String) -> String = "tok:${user}"       // private helper
+function mint(user: String) -> String = `tok:${user}`       // private helper
 ```
 
 lowers to readable ESM (only `export` names land in the trailing `export {}`):
@@ -375,7 +375,8 @@ foreign function readFileSync(path: String, enc: String) -> String throws JsErro
 foreign function writeFileSync(path: String, data: String) -> Unit throws JsError
 
 export function readConfig(dir: String) -> Except<String> {
-  try readFileSync(dir ++ "/config.json", "utf8")   // discharge: Result<String, JsError>
+  // discharge the color: Result<String, JsError>
+  try { Ok(readFileSync(dir ++ "/config.json", "utf8")) } catch (e: JsError) { Err(e) }
 }
 ```
 
@@ -523,12 +524,12 @@ import Std.Import (ImportError)
 trait Plugin<T> { function run(self: T, ctx: Ctx) -> Effect<Unit> }
 
 let plugins: Map<String, LoadPlugin> = mapOf([
-  ("csv",  || import(Plugins.Csv)),      // each entry: a static split point
-  ("xlsx", || import(Plugins.Xlsx)),
+  ("csv",  () => import(Plugins.Csv)),      // each entry: a static split point
+  ("xlsx", () => import(Plugins.Xlsx)),
 ])
 
 async function dispatch(name: String, ctx: Ctx) -> Result<Unit, ImportError> {
-  let lazy = plugins.get(name).okOr(ImportError::Fetch(JsError("unknown plugin ${name}")))?
+  let lazy = (plugins |> get(name) |> okOr(ImportError::Fetch(JsError(`unknown plugin ${name}`))))?
   let handle = await lazy.force()?
   handle.run(ctx)
   Ok(())
@@ -595,7 +596,7 @@ value. The bundler substitutes the hashed chunk filename at emit time (the
 post-typecheck firewall, §j). The manifest is consumed for prefetch/preload `<link>`
 emission and `deps` preloading, never to compute the `import()` argument.
 
-A first-class `|| import(P)` thunk lowers to the same loader call, memoized by
+A first-class `() => import(P)` thunk lowers to the same loader call, memoized by
 the chunk cache:
 
 ```js

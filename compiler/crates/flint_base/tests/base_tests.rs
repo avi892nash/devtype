@@ -257,7 +257,9 @@ fn err_code_inventory_count() {
     // Guards against accidental additions/removals. Update deliberately when
     // the spec grows a new diagnostic.
     // 2026-07-08 revision: +E-OP-RESERVED, +E-OP-DUP (57 -> 59).
-    assert_eq!(ErrCode::ALL.len(), 59, "unexpected ErrCode inventory size");
+    // 2026-07-08 Batch C: -E-AMBIGUOUS-METHOD (UFCS resolution removed; a
+    // method call can no longer be ambiguous) (59 -> 58).
+    assert_eq!(ErrCode::ALL.len(), 58, "unexpected ErrCode inventory size");
 
     let warnings = ErrCode::ALL
         .iter()
@@ -306,7 +308,6 @@ fn err_code_extensions_are_the_only_uncited() {
             "E-ARITY",
             "E-NO-INSTANCE",
             "E-UNKNOWN-FIELD",
-            "E-AMBIGUOUS-METHOD",
             "E-LAMBDA-INFER",
             "E-PRIVATE-FIELD",
         ],

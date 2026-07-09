@@ -17,7 +17,7 @@ companion is scanned syntactically, never type-inferred), full immutability
 (mutation in glue lives inside `Effect`), no JS weirdness (`null` never crosses;
 `fromNullable` is the firewall), and the error model (fallibility is declared in
 the `throws JsError` coloring; the glue normalizes raw JS failures into the
-typed channel, `try` discharges; `!`/panic stays the only crash channel — and every generated
+typed channel, a `try { … } catch (e: E) { … }` block discharges; `!`/panic stays the only crash channel — and every generated
 firewall is panic-transparent).
 
 ---
@@ -124,7 +124,7 @@ export foreign function readClockFile(p: String) -> Effect<String>
   custom error type on a foreign `throws` is rejected at the declaration —
   `foreign async function fetch(u: String) -> Result<Json, HttpError>` cannot be
   honored, because the generated firewall only ever produces `JsError`. Reify
-  as `throws JsError` and convert after `try` with `.mapErr` (there is no `From`
+  as `throws JsError` and convert in the catch arm with `mapErr` (there is no `From`
   trait; conversions are explicit).
 - **`W-FFI-GENERIC-RETURN`** — a foreign function whose return type is a bare type
   variable (or an `Array<t>` / record field of one) is THE structural null-leak
@@ -148,8 +148,8 @@ other foreign fns. The runtime representation is whatever the companion chooses 
 except `null`/`undefined` (dev-asserted; convert nullable JS APIs at the edge with
 `fromNullable`). Values cross by reference, untouched; Flint treats them as
 immutable, so a genuinely mutable structure must expose its mutators as
-`Effect`-returning foreigns (the `Ref` discipline). UFCS works for free:
-`m.get(k)` is `get(m, k)`.
+`Effect`-returning foreigns (the `Ref` discipline). Calls are ordinary
+free functions: `get(m, k)`, or `m |> get(k)` with the pipe.
 
 `impl` methods may **not** be declared `foreign` directly; a one-line body
 delegating to a module-level foreign function keeps `ImplDecl` untouched:
@@ -159,7 +159,7 @@ export foreign type StrMap<V>
 export foreign function strMapEq<V>(a: StrMap<V>, b: StrMap<V>, eqV: (V, V) -> Bool) -> Bool
 
 impl Eq<StrMap<Int>> {
-  function eq(self: StrMap<Int>, other: StrMap<Int>) -> Bool = strMapEq(self, other, |a, b| a == b)
+  function eq(self: StrMap<Int>, other: StrMap<Int>) -> Bool = strMapEq(self, other, (a, b) => a == b)
 }
 ```
 
@@ -584,7 +584,7 @@ import Std.Unknown (Unknown, asInt, field)
 foreign function parseJsonRaw(s: String) -> Unknown throws JsError   // companion: (s) => JSON.parse(s)
 
 function decodePort(u: Unknown) -> Result<Int, DecodeError> {
-  let p = u.field("port")?.asInt()?     // UFCS + ?: failure is IN the type
+  let p = (field(u, "port")? |> asInt)?     // pipe + ?: failure is IN the type
   Ok(p)
 }
 ```
@@ -669,8 +669,9 @@ The rules are the same as for native functions; `foreign` adds nothing new
 to the model — that is the point. **Fallibility is the `throws JsError`
 coloring** (or `Effect<Except<T>>` for fails-when-run), and the compiler
 generates NORMALIZING glue ONCE, at the binding: raw JS failures become the
-typed channel, colored callers propagate, `try` / `try await` discharge to
-`Result` (= `Except<T>`, the `Std.Except` alias, when `E = JsError`). (This
+typed channel, colored callers propagate, and a `try { … } catch (e: E) { … }`
+block discharges to `Result` (= `Except<T>`, the `Std.Except` alias, when
+`E = JsError`). (This
 section instantiates [`docs/monads-and-effects.md`](monads-and-effects.md)
 §4 for companions.)
 
@@ -751,7 +752,7 @@ export const writeStore = (k, v) => localStorage.setItem(k, v);
 fixed to `JsError`: a custom Flint error type on a foreign `throws` is
 rejected at the declaration — `foreign … throws HttpError` cannot be
 honored, because the glue only ever produces `JsError`. Declare
-`throws JsError` and convert after `try` with `.mapErr(f)` (there is no
+`throws JsError` and convert in the catch arm with `mapErr(r, f)` (there is no
 `From` trait; conversions are explicit). Nothing can mis-compose: the
 `Effect<Except<T>>` shape says "fails when run", and `async … throws`
 spells the rejection channel in the signature.
@@ -773,8 +774,8 @@ boundary-assertion failure
 inside a firewalled call crashes, exactly as it must. The firewall quarantines
 the *JS throw/reject channel*, never the panic channel.
 
-Call sites, concretely — a colored caller propagates for free; `try await`
-discharges at any uncolored boundary:
+Call sites, concretely — a colored caller propagates for free; a
+`try { await … } catch (e: E) { … }` block discharges at any uncolored boundary:
 
 ```flint
 export foreign async function currentPosition(timeoutMs: Int) -> Coords throws JsError
@@ -1015,7 +1016,7 @@ Flint project.
 | `E-FFI-CROSS-COMPANION` | companion imports another module's companion |
 | `E-FFI-BOUND` | trait bound on foreign generics (parsed, then rejected) |
 | `E-FFI-ROW` | row-tail record type in a foreign signature |
-| `E-FFI-EXCEPT-SHAPE` | custom error type in a fallibility shape's Except slot — the firewall produces only `JsError`; convert with `.mapErr` |
+| `E-FFI-EXCEPT-SHAPE` | custom error type in a fallibility shape's Except slot — the firewall produces only `JsError`; convert with `mapErr` |
 | `W-FFI-EXTRA` | companion export not declared `foreign` (severity: `ffi.extraExports`) |
 | `W-FFI-ORPHAN` | companion exists, module declares no foreign members (file not bundled) |
 | `W-FFI-ARITY` | syntactic JS param count exceeds declared Flint arity (best-effort) |
@@ -1036,7 +1037,7 @@ Flint project.
 | Extra exports | `UnusedFFIImplementations` | n/a | `W-FFI-EXTRA` (configurable) + `W-FFI-ARITY` |
 | Calling convention | curried ⇒ `Fn2..Fn10`, `EffectFn1..10`, `mkFn`/`runFn` adapters | n/a | **n-ary natively — the whole adapter family does not exist** |
 | Promise | `Aff` + `purescript-aff-promise` adapters | n/a | `foreign async function` = "write an async function" (the export returns a Promise); run-position calls await it directly |
-| Exceptions | an FFI throw crashes the program | invisible | fallibility is the `throws JsError` coloring (plus `Effect<Except<T>>` for fails-when-run); glue normalizes throws AND rejections into the typed channel; `try` discharges; panics pass through |
+| Exceptions | an FFI throw crashes the program | invisible | fallibility is the `throws JsError` coloring (plus `Effect<Except<T>>` for fails-when-run); glue normalizes throws AND rejections into the typed channel; a `try`/`catch` block discharges; panics pass through |
 | Null handling | conventions scattered across `Nullable`/`Maybe` libs | `strictNullChecks` (trusted) | `fromNullable`/`toNullable` — one sanctioned, greppable firewall (strict `===`) |
 | Unknown-shape data | `Foreign` + purescript-foreign / simple-json | `unknown` + zod/io-ts (DIY) | `Unknown` + `Std.Unknown` Result-decoders (std, dogfooded through this FFI) |
 | Constructing JS classes | FFI file | `declare class` + `new` | one-line companion ctor + `foreign type` (Flint has no `new`) |
@@ -1085,7 +1086,7 @@ Deliberate omissions, each derived from an invariant:
   as a foreign function.
 - **Custom error types in the firewall** (`E-FFI-EXCEPT-SHAPE`). The generated
   wrapper produces `JsError` and nothing else; conversion is explicit Flint
-  (`.mapErr`), keeping the Except shapes the exact greppable fallible surface
+  (`mapErr`), keeping the Except shapes the exact greppable fallible surface
   of the boundary — there is no `From` trait to launder it through.
 - **Type-checking companion bodies** (no `checkJs`). The trust boundary is by
   design; a JS type pass would sit on the check path and break the compile-speed

@@ -96,8 +96,8 @@ checker, so no default arm is needed for closed enums.
 |---|---|
 | `if cond { a } else { b }` (expression) | `cond ? a : b` |
 | `if cond { a } else { b }` (statement/tail) | `if (cond) { … } else { … }` |
-| `\|acc, s\| acc + area(s)` | `(acc, s) => acc + area(s)` |
-| `"total = ${numberToString(t)}"` | `` `total = ${numberToString(t)}` `` |
+| `(acc, s) => acc + area(s)` | `(acc, s) => acc + area(s)` |
+| `` `total = ${numberToString(t)}` `` | `` `total = ${numberToString(t)}` `` |
 
 ## 7. Operators
 
@@ -142,7 +142,7 @@ the same dictionary shape as a hand-written impl.
 
 ```flint
 function parseLevel(raw: String) -> Result<Int, String> {
-  let n = parseInt(raw).okOr("not an integer")?
+  let n = okOr(parseInt(raw), "not an integer")?
   ...
 }
 ```
@@ -166,7 +166,7 @@ functions the early return resolves the promise with the `Err`; inside a
 foreign function jsonParse(s: String) -> Json throws JsError
 
 function decodeUser(raw: String) -> Except<User> {
-  let json = (try jsonParse(raw))?
+  let json = (try { Ok(jsonParse(raw)) } catch (e: JsError) { Err(e) })?
   ...
 }
 ```
@@ -210,8 +210,8 @@ async function loadUser(raw) {
 
 `async` functions are native `async function`s; `await` is native `await`.
 `Promise<T>` as a *value* is cold — `() => nativePromise` — and `async …
-throws E` is a promise that rejects with the typed channel, discharged by
-`try await`.
+throws E` is a promise that rejects with the typed channel, discharged by a
+`try { await f() } catch (e: E) { … }` block inside an `async` function.
 
 ## 12. Effect and do-notation
 
@@ -219,8 +219,8 @@ throws E` is a promise that rejects with the typed channel, discharged by
 function totalAreaViaRef(shapes: Array<Shape>) -> Effect<Number> {
   do {
     let acc <- Ref.new(0.0)
-    for s in shapes { acc.modify(|n| n + area(s)) }
-    acc.read()
+    for s in shapes { Ref.modify(acc, (n) => n + area(s)) }
+    Ref.read(acc)
   }
 }
 ```

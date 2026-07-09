@@ -37,14 +37,14 @@ Gt
 LBrace    
 Ident      println  [NL,SOL]
 LParen    
-StrBegin   \"mounting editor for doc ${
+TemplateBegin
 Ident      intToString
 LParen    
 Ident      doc
 Dot       
 Ident      id
 RParen    
-StrEnd     }\"
+TemplateEnd
 RParen    
 RBrace      [NL,SOL]
 Export      [NL,SOL]

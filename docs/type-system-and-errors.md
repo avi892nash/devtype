@@ -23,21 +23,18 @@ what the types *mean*, and exactly how the Rust-style error handling works.
 `Int` and `Number` **do not mix implicitly**. `intToNumber : Int -> Number` and
 `round : Number -> Int` are explicit. `Int / Int` is integer division.
 
-### Records & row polymorphism
+### Records
 
 ```flint
 type Point = { x: Number, y: Number }
-
-// open record: "any record that AT LEAST has x: Number"
-function getX(p: { x: Number | r }) -> Number = p.x
 ```
 
-`| r` is a *row variable*. It gives PureScript-style extensible records (call
-`getX` on a `Point`, a `Circle`, anything with `x: Number`) **without subtyping**:
-the checker just unifies `r`. That keeps it linear-time.
-
-Records are nominal when named (`Point`) and structural when written inline —
-but assignability is always unification, never a subtype walk.
+Record types are **closed**: a record type lists exactly its fields, with no
+row tail. Records are nominal when named (`Point`) and structural when written
+inline — but assignability is always unification, never a subtype walk, so
+checking stays linear-time. To abstract over "any record that has an `x`", pass
+the field (or a small projection function) as an explicit parameter, or name a
+nominal type and program against it.
 
 ### Enums (algebraic data types)
 
@@ -69,7 +66,7 @@ impl Show<Int> {
   function show(self: Int) -> String = intToString(self)
 }
 
-function describe<T: Show>(x: T) -> String = "= ${show(x)}"
+function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 ```
 
 Rules that keep resolution O(1):
@@ -88,7 +85,7 @@ export type Point = { export x: Number, export y: Number }
 
 impl Show<Point> {
   function show(self: Point) -> String =
-    "(${numberToString(self.x)}, ${numberToString(self.y)})"
+    `(${numberToString(self.x)}, ${numberToString(self.y)})`
 }
 
 // generic named records work too — bound the parameters as needed:
@@ -96,19 +93,18 @@ export type Pair<A, B> = { export fst: A, export snd: B }
 
 impl<A: Show, B: Show> Show<Pair<A, B>> {
   function show(self: Pair<A, B>) -> String =
-    "(${show(self.fst)}, ${show(self.snd)})"
+    `(${show(self.fst)}, ${show(self.snd)})`
 }
 ```
 
 What you *cannot* do is implement a trait for an **anonymous** record type
-(`impl Show<{ x: Number }>` — `E-COHERENCE-HEAD`) or a row-polymorphic one
-(`{ x: Number | r }`): they have no nominal head constructor to key the
-instance on, and allowing structural heads would reintroduce the subtype-walk
-cost Flint bans. Anonymous records (and tuples) get `Eq`/`Ord`/`Show`/`Hash`
-**structurally from the compiler** — derived field-by-field, no impl needed.
-If you need custom behavior, name the type; if you need it across many record
-shapes, take the operations as function parameters or use a row-polymorphic
-*function* instead of an instance.
+(`impl Show<{ x: Number }>` — `E-COHERENCE-HEAD`): it has no nominal head
+constructor to key the instance on, and allowing structural heads would
+reintroduce the subtype-walk cost Flint bans. Anonymous records (and tuples)
+get `Eq`/`Ord`/`Show`/`Hash` **structurally from the compiler** — derived
+field-by-field, no impl needed. If you need custom behavior, name the type;
+if you need it across many record shapes, take the operations as function
+parameters instead of an instance.
 
 **Derived instances — generic programming over record keys.** Writing a codec
 field-by-field for every type does not scale, so Flint has Rust's answer to
@@ -133,7 +129,7 @@ fence wherever `try` discharges it:
 function decode_AppConfig(u) {
   return { port: int(u, "port"), host: str(u, "host") };  // may throw FlintRaise(DecodeError)
 }
-// caller (uncolored):  try decode(u)  →  inline try/catch  →  Result
+// caller (uncolored):  try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }  →  inline try/catch  →  Result
 ```
 
 The rules:
@@ -166,7 +162,7 @@ foreign function parse(s: String) -> Json throws JsError   // companion-backed
 export trait Encode<T> { function encode(self: T) -> Json }
 export trait Decode<T> { function decode(u: Unknown) -> T throws DecodeError }
 // std instances: Int, Number, String, Bool, Option<T: …>, Array<T: …>, Map<String, T: …>
-// consume at any uncolored boundary:  try decode(u) : Result<T, DecodeError>
+// consume at any uncolored boundary:  try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) } : Result<T, DecodeError>
 ```
 
 **Why not PureScript's `Symbol`/`RowToList`?** PureScript traverses record
@@ -182,7 +178,7 @@ functions; you cannot write a *library* that enumerates record keys.
 The curated standard traits: `Eq`, `Ord`, `Show`, `Hash`, plus `Functor` and
 `Monad` in `Std.Control`. `==` desugars to `Eq::eq`, `<` to `Ord::cmp`.
 (There is deliberately no `From` trait — `?` requires exact error-type
-matches; convert with `.mapErr(f)`.) `Monad` is a real, user-implementable
+matches; convert with `mapErr(r, f)`.) `Monad` is a real, user-implementable
 trait over a unary type constructor — HKT-lite: constructor parameters
 (`trait Monad<M<_>>`) are legal only in trait heads, and `_` holes
 (`impl<E> Monad<Result<_, E>>`) only in impl heads; kinds are declared,
@@ -220,8 +216,8 @@ the inner value.
 
 ```flint
 function lookupAge(db: Db, name: String) -> Result<Int, DbError> {
-  let row = db.find(name)?         // Err -> returns Err here
-  let age = row.age.okOr(DbError("no age"))?   // None -> Result via okOr
+  let row = find(db, name)?         // Err -> returns Err here
+  let age = okOr(row.age, DbError("no age"))?   // None -> Result via okOr
   Ok(age)
 }
 ```
@@ -230,32 +226,32 @@ Typing rule (Rust's, minus implicit conversion):
 
 - `e : Result<T, E>` and the target context has error type `E` — **exactly**,
   after alias expansion → `e?` has type `T`. There is no implicit `From`
-  conversion; widen explicitly with `.mapErr(f)` first.
+  conversion; widen explicitly with `mapErr(e, f)` first.
 - `e : Option<T>` and the target context is `Option`-shaped → `e?` has type `T`.
 - Mixing (`Option?` in a `Result` function) is a compile error — convert with
-  `.okOr(err)` first. This explicitness is intentional.
+  `okOr(o, err)` first. This explicitness is intentional.
 - The exhaustive list of legal `?` contexts (pure fns, async fns, do blocks over
   Result/Option/Promise/Effect, lambdas) is C1–C8 in
   [`docs/monads-and-effects.md`](monads-and-effects.md) §6; `do` and lambda
   boundaries are hard propagation barriers (`E-QMARK-CTX`/`E-QMARK-TYPE`,
   never fall-through).
 
-### 3.4 `throws E` — the exception effect (colored, like `async`)
+### 3.4 `throws E` — the exception effect (colored, like `async`), handled by `try`/`catch`
 
 For deep fallible code (decoders, parsers, validators) the per-step `?`
 plumbing dominates; `throws E` removes it. It is a function-level effect,
 symmetric with `async`: it colors the function, direct calls require the
-caller to share the color, and the single boundary `try e` /`try await e`
-yields `Result<T, E>`:
+caller to share the color, and the single boundary — a
+`try { … } catch (e: E) { … }` block — yields `Result<T, E>`:
 
 ```flint
 function decode(u: Unknown) -> AppConfig throws DecodeError {
-  let port = u.int("port")       // int : … throws DecodeError — direct, no ?
-  let host = u.str("host")
+  let port = int(u, "port")      // int : … throws DecodeError — direct, no ?
+  let host = str(u, "host")
   AppConfig { port, host }
 }
 
-let cfg = try decode(u)          // Result<AppConfig, DecodeError>
+let cfg = try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }   // Result<AppConfig, DecodeError>
 ```
 
 The channel is fully typed (`throws E` is part of the function type and the
@@ -286,14 +282,15 @@ import Std.Except (Except)      // export type Except<T> = Result<T, JsError>
 foreign function parseJsonRaw(s: String) -> Json throws JsError   // body: companion .ffi.js
 
 function config(s: String) -> Except<Json> {
-  try parseJsonRaw(s)           // discharge the color: Result<Json, JsError>
+  try { Ok(parseJsonRaw(s)) } catch (e: JsError) { Err(e) }   // discharge the color: Result<Json, JsError>
 }
 ```
 
 - A binding colored `throws JsError` may throw synchronously; an
   `async … throws JsError` binding may reject — the glue normalizes both
   into `FlintRaise(JsError)`, propagated by colored callers and discharged
-  by `try` / `try await`. `Effect<Except<T>>` covers failure when the effect
+  by a `try { … } catch (e: E) { … }` block (`try { await … } catch` for the
+  async case). `Effect<Except<T>>` covers failure when the effect
   *runs*. See [`docs/monads-and-effects.md`](monads-and-effects.md) §4 for
   the glue templates.
 - The firewall reifies **foreign** failures only: a `FlintPanic` raised by a
@@ -353,7 +350,7 @@ escape hatch for the rest.
 
 ```flint
 async function fetchUser(id: Int) -> Result<User, HttpError> {
-  let resp = await httpGet("/u/${intToString(id)}")?
+  let resp = await httpGet(`/u/${intToString(id)}`)?
   let user = parseUser(resp.body)?
   Ok(user)
 }
@@ -377,7 +374,7 @@ x = 2          // compile error: bindings are immutable, and there is no `mut`
   never a mutable counter:
 
 ```flint
-let total = xs |> fold(0, |acc, x| acc + x)     // instead of a `let mut` loop
+let total = xs |> fold(0, (acc, x) => acc + x)     // instead of a `let mut` loop
 ```
 
 - **`for x in xs { … }`** still exists, but only as **effect-only iteration**: the
@@ -399,9 +396,9 @@ function counter(xs: Array<Int>) -> Effect<Int> {     // Effect, because it muta
   do {
     let r <- Ref.new(0)          // Ref.new    : T -> Effect<Ref<T>>
     for x in xs {                // effect-only for
-      r.modify(|n| n + x)        // Ref.modify : Ref<T> -> (T -> T) -> Effect<Unit>
+      Ref.modify(r, (n) => n + x)   // Ref.modify : (Ref<T>, (T -> T)) -> Effect<Unit>
     }
-    r.read()                     // Ref.read   : Ref<T> -> Effect<T>
+    Ref.read(r)                  // Ref.read   : Ref<T> -> Effect<T>
   }
 }
 ```

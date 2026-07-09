@@ -315,7 +315,6 @@ impl Printer<'_> {
                 out.push(')');
             }
             ExprKind::Pure(e) => self.unary_form(out, "pure", *e),
-            ExprKind::TryExpr(e) => self.unary_form(out, "try", *e),
             ExprKind::TryCatch {
                 try_block,
                 binder,

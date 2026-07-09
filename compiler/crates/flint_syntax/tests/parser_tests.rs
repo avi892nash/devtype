@@ -59,6 +59,18 @@ fn expr_diags(src: &str) -> usize {
     r.diags.len()
 }
 
+/// Parse an expression and return its diagnostic messages joined (for negative
+/// tests that assert a specific, helpful message).
+fn expr_diag_text(src: &str) -> String {
+    let interner = Interner::new();
+    let r = Parser::parse_expr_str(src, &interner, FILE);
+    r.diags
+        .iter()
+        .map(|d| d.message.clone())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 // ==========================================================================
 // Precedence tower
 // ==========================================================================
@@ -285,21 +297,17 @@ fn await_then_question() {
 }
 
 #[test]
-fn try_await_shape() {
-    // `try await e` == (try (await e)).
-    assert_eq!(
-        expr_shape("try await fetch(u)"),
-        "(try (await (call (id fetch) (id u))))"
-    );
+fn try_await_form_is_parse_error() {
+    // `try await e` was the old operand form; it is removed (revision
+    // 2026-07-08) — `try` must be followed by a `{ ... } catch` block.
+    assert!(expr_diags("try await fetch(u)") > 0);
 }
 
 #[test]
-fn try_operand_then_question_outside() {
-    // `(try jsonParse(raw))?` — explicit parens, ? on the outside.
-    assert_eq!(
-        expr_shape("(try jsonParse(raw))?"),
-        "(try? (paren (try (call (id jsonParse) (id raw)))))"
-    );
+fn try_operand_in_parens_is_parse_error() {
+    // `(try jsonParse(raw))?` used the retired `try expr` operand form: the
+    // `try` inside the parens is now a parse error.
+    assert!(expr_diags("(try jsonParse(raw))?") > 0);
 }
 
 // ==========================================================================
@@ -359,40 +367,41 @@ fn match_arm_block_body() {
 // lambda variants
 // ==========================================================================
 
-#[test]
-fn lambda_one_param() {
-    assert_eq!(expr_shape("|x| x + 1"), "(lambda (x) (+ (id x) (int 1)))");
-}
+// ---- pipe-lambdas removed (revision 2026-07-08) ---------------------------
+// The old `|params| body` surface no longer parses; a `|` (or `||`) in
+// expression position is a parse error pointing at the JS arrow form.
 
 #[test]
-fn lambda_multi_param_typed() {
-    assert_eq!(
-        expr_shape("|acc, s: Int| acc + s"),
-        "(lambda (acc s: (app Int)) (+ (id acc) (id s)))"
+fn pipe_lambda_one_param_is_parse_error() {
+    let msg = expr_diag_text("|x| x + 1");
+    assert!(
+        msg.contains("arrow") && msg.contains("(params) => body"),
+        "expected an arrow-form suggestion, got: {msg:?}"
     );
 }
 
 #[test]
-fn lambda_empty_params() {
-    // `||` lexes as an OpSym; the empty-param lambda special-cases it.
-    assert_eq!(expr_shape("|| 42"), "(lambda () (int 42))");
+fn pipe_lambda_multi_param_is_parse_error() {
+    assert!(expr_diags("|acc, s: Int| acc + s") > 0);
 }
 
 #[test]
-fn lambda_wildcard_param() {
-    assert_eq!(expr_shape("|_, x| x"), "(lambda (_ x) (id x))");
-}
-
-#[test]
-fn lambda_block_body() {
-    assert_eq!(
-        expr_shape("|n| { n }"),
-        "(lambda (n) (block (result (id n))))"
+fn pipe_lambda_empty_params_is_parse_error() {
+    // `||` lexes as an OpSym; an empty-param lambda is now a parse error too.
+    let msg = expr_diag_text("|| 42");
+    assert!(
+        msg.contains("() => body"),
+        "expected the `() => body` suggestion, got: {msg:?}"
     );
+}
+
+#[test]
+fn pipe_lambda_block_body_is_parse_error() {
+    assert!(expr_diags("|n| { n }") > 0);
 }
 
 // ---- JS arrow lambdas (revision 2026-07-08) -------------------------------
-// The new surface parses to the SAME `lambda` node as the old `|a, b|` form.
+// The arrow form is now the ONLY lambda surface.
 
 #[test]
 fn arrow_lambda_one_param() {
@@ -500,9 +509,14 @@ fn trycatch_shape() {
 }
 
 #[test]
-fn try_expr_still_parses() {
-    // Old `try expr` operand form: `try` NOT followed by `{` stays a TryExpr.
-    assert_eq!(expr_shape("try f()"), "(try (call (id f)))");
+fn try_expr_form_is_parse_error() {
+    // The old `try expr` operand form was removed (revision 2026-07-08): a `try`
+    // NOT followed by `{` is a parse error pointing at the `try/catch` block.
+    let msg = expr_diag_text("try f()");
+    assert!(
+        msg.contains("try { ... } catch") && msg.contains("was removed"),
+        "expected a try/catch suggestion, got: {msg:?}"
+    );
 }
 
 #[test]
@@ -516,22 +530,11 @@ fn neg_trycatch_missing_catch() {
 // ==========================================================================
 
 #[test]
-fn interpolation_shape() {
-    // The literal pieces are delimiter-inclusive as the lexer produced them:
-    // StrBegin runs from the opening `"` through `${`; StrEnd from `}` through
-    // the closing `"`.
-    assert_eq!(
-        expr_shape("\"a ${x + 1} b\""),
-        "(interp (str \"\\\"a ${\") (+ (id x) (int 1)) (str \"} b\\\"\"))"
-    );
-}
-
-#[test]
-fn interpolation_two_holes() {
-    assert_eq!(
-        expr_shape("\"${a} ${b}\""),
-        "(interp (str \"\\\"${\") (id a) (str \"} ${\") (id b) (str \"}\\\"\"))"
-    );
+fn plain_string_dollar_brace_is_a_single_str() {
+    // Interpolation was removed from plain strings (revision 2026-07-08): a
+    // `${…}` is inert text, so the whole thing is one `str` node — NOT `interp`.
+    assert_eq!(expr_shape("\"a ${x + 1} b\""), "(strlit \"a ${x + 1} b\")");
+    assert_eq!(expr_shape("\"${a} ${b}\""), "(strlit \"${a} ${b}\")");
 }
 
 #[test]
@@ -787,8 +790,9 @@ fn deep_arrow_type_does_not_overflow() {
 
 #[test]
 fn deep_nested_interpolation_does_not_overflow() {
-    // 3k-deep `"${ "${ ... }" }"` — nested string interpolation.
-    let codes = with_big_stack(|| expr_diag_codes(&"\"${".repeat(3_000)).1);
+    // 3k-deep `` `${ `${ ... }` }` `` — nested TEMPLATE interpolation
+    // (interpolation lives only in backtick templates, revision 2026-07-08).
+    let codes = with_big_stack(|| expr_diag_codes(&"`${".repeat(3_000)).1);
     assert!(
         codes.iter().any(|c| c == "E-PARSE"),
         "expected E-PARSE for deep interpolation, got {codes:?}"

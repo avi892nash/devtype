@@ -1,5 +1,5 @@
 //! M5 effects-checker tests: `throws`/`async` coloring, the C1–C9 `?` table,
-//! `try`/`try await`, `!`, `do`-notation over each `DoKind`, `pure`, the
+//! `try { } catch`, `!`, `do`-notation over each `DoKind`, `pure`, the
 //! Effect-only `for` spine, and `match` exhaustiveness + usefulness.
 
 use std::path::PathBuf;
@@ -192,7 +192,7 @@ fn c8_lambda_result_return() {
     let src = "module M\n\
         export function apply1(f: (Int) -> Result<Int, String>, x: Int) -> Result<Int, String> = f(x)\n\
         export function mk(n: Int) -> Result<Int, String> = Ok(n)\n\
-        export function use() -> Result<Int, String> = apply1(|y| {\n\
+        export function use() -> Result<Int, String> = apply1((y) => {\n\
         \x20 let z = mk(y)?\n\
         \x20 Ok(z)\n\
         }, 3)\n";
@@ -233,7 +233,7 @@ fn qmark_ctx_lambda_barrier() {
         export function apply1(f: (Int) -> Int, x: Int) -> Int = f(x)\n\
         export function mk() -> Result<Int, String> = Ok(1)\n\
         export function use() -> Result<Int, String> {\n\
-        \x20 let r = apply1(|y| {\n\
+        \x20 let r = apply1((y) => {\n\
         \x20   let z = mk()?\n\
         \x20   z\n\
         \x20 }, 3)\n\
@@ -315,17 +315,26 @@ fn throws_same_color_propagates() {
 
 #[test]
 fn try_on_throwing_call_ok() {
+    // The old `try thrower()` operand form was removed (revision 2026-07-08);
+    // the equivalent try/catch block reifies the throw into a value cleanly.
     let src = "module M\n\
         export function thrower() -> Int throws String = 0\n\
-        export function caller() -> Result<Int, String> = try thrower()\n";
+        export function caller() -> Result<Int, String> {\n\
+        \x20 try { Ok(thrower()) } catch (e: String) { Err(e) }\n\
+        }\n";
     assert_clean("tryok", src);
 }
 
 #[test]
-fn try_on_pure_operand() {
+fn trycatch_on_pure_call_is_pure() {
+    // A try block whose only call is a PROVABLY non-throwing (resolved) call has
+    // nothing to catch: `E-TRY-PURE`. (An UNRESOLVED possibly-throwing callee —
+    // foreign/derived/trait-method — stays permissive; see typecheck of Config.)
     let src = "module M\n\
         export function pure1() -> Int = 0\n\
-        export function caller() -> Int = try pure1()\n";
+        export function caller() -> Int {\n\
+        \x20 try { pure1() } catch (e: String) { 0 }\n\
+        }\n";
     assert!(has(&codes("trypure", src), "E-TRY-PURE"));
 }
 
@@ -545,9 +554,14 @@ fn trycatch_qmark_result_error_mismatch() {
 
 #[test]
 fn try_await_async_throws_ok() {
+    // The old `try await fa()` operand form was removed (revision 2026-07-08);
+    // awaiting an async-`throws` call inside a try/catch block discharges the
+    // rejection cleanly (the await requires an `async` enclosing function).
     let src = "module M\n\
         export async function fa() -> Int throws String = 0\n\
-        export function consume() -> Result<Int, String> = try await fa()\n";
+        export async function consume() -> Result<Int, String> {\n\
+        \x20 try { Ok(await fa()) } catch (e: String) { Err(e) }\n\
+        }\n";
     assert_clean("tryawait", src);
 }
 
@@ -595,7 +609,7 @@ fn do_effect_kind() {
         export function f() -> Effect<Int> {\n\
         \x20 do {\n\
         \x20   let r <- Ref.new(0)\n\
-        \x20   r.read()\n\
+        \x20   Ref.read(r)\n\
         \x20 }\n\
         }\n";
     assert_clean("doeff", src);
@@ -609,9 +623,9 @@ fn do_effect_for_spine() {
         \x20 do {\n\
         \x20   let r <- Ref.new(0)\n\
         \x20   for x in xs {\n\
-        \x20     r.modify(|n| n + x)\n\
+        \x20     Ref.modify(r, (n) => n + x)\n\
         \x20   }\n\
-        \x20   r.read()\n\
+        \x20   Ref.read(r)\n\
         \x20 }\n\
         }\n";
     assert_clean("dofor", src);

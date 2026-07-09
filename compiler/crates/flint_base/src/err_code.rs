@@ -64,10 +64,9 @@ pub enum ErrCode {
     /// A required trait instance is missing (`==`/`!=` needs `Eq`, `<`/`<=` etc.
     /// need `Ord`, or a generic call's `T: Trait` bound is unsatisfied).
     NoInstance,
-    /// A field access or method call names no field or method of a known type.
+    /// A field access names no field of a known type (method-call/UFCS syntax
+    /// was removed 2026-07-08, so `x.m(args)` is field access only).
     UnknownField,
-    /// A method call resolves to more than one candidate (ambiguous UFCS/trait).
-    AmbiguousMethod,
     /// A lambda parameter's type cannot be inferred (unannotated, no expected
     /// type).
     LambdaInfer,
@@ -248,7 +247,6 @@ impl ErrCode {
         ErrCode::Arity,
         ErrCode::NoInstance,
         ErrCode::UnknownField,
-        ErrCode::AmbiguousMethod,
         ErrCode::LambdaInfer,
         ErrCode::PrivateField,
         ErrCode::ThrowsCtx,
@@ -312,7 +310,6 @@ impl ErrCode {
             ErrCode::Arity => "E-ARITY",
             ErrCode::NoInstance => "E-NO-INSTANCE",
             ErrCode::UnknownField => "E-UNKNOWN-FIELD",
-            ErrCode::AmbiguousMethod => "E-AMBIGUOUS-METHOD",
             ErrCode::LambdaInfer => "E-LAMBDA-INFER",
             ErrCode::PrivateField => "E-PRIVATE-FIELD",
             ErrCode::ThrowsCtx => "E-THROWS-CTX",
@@ -387,7 +384,6 @@ impl ErrCode {
             | ErrCode::Arity
             | ErrCode::NoInstance
             | ErrCode::UnknownField
-            | ErrCode::AmbiguousMethod
             | ErrCode::LambdaInfer
             | ErrCode::PrivateField
             | ErrCode::ThrowsCtx
@@ -450,7 +446,6 @@ impl ErrCode {
                 | ErrCode::Arity
                 | ErrCode::NoInstance
                 | ErrCode::UnknownField
-                | ErrCode::AmbiguousMethod
                 | ErrCode::LambdaInfer
                 | ErrCode::PrivateField
         )

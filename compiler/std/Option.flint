@@ -62,7 +62,7 @@ impl<A: Ord> Ord<Option<A>> {
     },
     Some(x) => match other {
       None => Greater,
-      Some(y) => x.cmp(y),
+      Some(y) => cmp(x, y),
     },
   }
 }

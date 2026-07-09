@@ -89,7 +89,7 @@ export type Session = { export user: String, export token: String }
 export enum Role { export Admin, export Member }
 export let maxTries: Int = 3
 
-function mint(user: String) -> String = "tok:${user}"    // private helper
+function mint(user: String) -> String = `tok:${user}`    // private helper
 ```
 
 `export impl` is a compile error — trait instances are globally coherent and
@@ -189,7 +189,7 @@ Dynamic `import(…)` of sealed leaves is refused from outside too.
 | --- | --- | --- |
 | `Int` | `42`, `0` | safe integer; `Int / Int` is integer division |
 | `Number` | `3.14`, `6.02e23` | 64-bit float; **never mixes implicitly with `Int`** |
-| `String` | `"hello"`, `"hi ${name}"` | interpolation with `${expr}` |
+| `String` | `"hello"`, `` `hi ${name}` `` | template interpolation with `${expr}` in backtick templates |
 | `Char` | `'a'` | single code point |
 | `Bool` | `true`, `false` | |
 | `Unit` | `()` | the empty value |
@@ -232,14 +232,15 @@ let u = User { id: 1, name, email: None }
 let d = Editor.Doc { id: 7 }          // qualified through a block/namespace
 ```
 
-### Row polymorphism
+### Records are closed
 
-A record type may end with a **row variable**: "at least these fields".
-This is unification, not subtyping — it stays fast:
+A record type lists exactly its fields — there is no row tail. Assignability is
+unification, not subtyping, so checking stays fast. To abstract over "any record
+that has an `x`", pass the field (or a small projection function) as an explicit
+parameter, or name a nominal type and program against it:
 
 ```flint
-function getX(r: { x: Number | rest }) -> Number = r.x
-// callable with ANY record that has x: Number
+function getX(p: Point) -> Number = p.x
 ```
 
 ## Enums (algebraic data types)
@@ -296,7 +297,7 @@ function ignore() -> Unit = ()                    // nullary
 Generics with trait bounds:
 
 ```flint
-function describe<T: Show>(x: T) -> String = "= ${show(x)}"
+function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 function dedupe<T: Eq + Hash>(xs: Array<T>) -> Array<T> { ... }
 ```
 
@@ -305,22 +306,25 @@ expression.
 
 ### Lambdas
 
-Rust-style pipes; parameter types are inferred from the expected function
-type; `_` discards a parameter:
+JS-style arrow lambdas with parenthesized parameters; parameter types are
+inferred from the expected function type; `_` discards a parameter:
 
 ```flint
-let inc  = |x: Int| x + 1
-let add  = |a, b| a + b                 // types inferred from context
-xs.map(|_| 0)
+let inc  = (x: Int) => x + 1
+let add  = (a, b) => a + b               // types inferred from context
+map(xs, (_) => 0)
 ```
 
-### Method-call sugar (UFCS)
+### Calling functions — free functions and the pipe
 
-`x.f(y)` is exactly `f(x, y)`:
+Methods are ordinary free functions; there is no receiver-dot call syntax. Call
+a function directly, or feed a value in with the pipe (`|>`), which splices the
+left operand as the first argument:
 
 ```flint
-xs.map(double)          // == map(xs, double)
-user.name.isEmpty()     // == isEmpty(user.name)
+map(xs, double)         // free-function call
+xs |> map(double)       // == map(xs, double)
+isEmpty(user.name)      // user.name is a field access; isEmpty is a call
 ```
 
 ### Operators as library aliases (fixity declarations)
@@ -368,7 +372,7 @@ expression-based — `fold`/`map`/`filter`/recursion:
 let x = 1
 x = 2                 // compile error
 
-let total = xs |> fold(0, |acc, x| acc + x)   // accumulate with fold, not a counter
+let total = xs |> fold(0, (acc, x) => acc + x)   // accumulate with fold, not a counter
 ```
 
 An inner `let` of the same name *shadows*; it does not mutate.
@@ -386,8 +390,8 @@ return `Effect` — so pure functions physically cannot mutate:
 ```flint
 function count(xs: Array<Int>) -> Effect<Int> = do {
   let r <- Ref.new(0)
-  for x in xs { r.modify(|n| n + x) }
-  r.read()
+  for x in xs { Ref.modify(r, (n) => n + x) }
+  Ref.read(r)
 }
 ```
 
@@ -424,7 +428,7 @@ Pattern forms: wildcard `_`, literals, bindings, variants `Some(x)`, records
 match xs {
   []           => "empty",
   [x] if x > 0 => "one positive",
-  [x, ..]      => "starts with ${intToString(x)}",
+  [x, ..]      => `starts with ${intToString(x)}`,
 }
 ```
 
@@ -474,7 +478,7 @@ impl Show<Int> {
 
 trait Eq<T> {
   function eq(self: T, other: T) -> Bool
-  function neq(self: T, other: T) -> Bool = not self.eq(other)   // default method
+  function neq(self: T, other: T) -> Bool = not eq(self, other)   // default method
 }
 ```
 
@@ -526,7 +530,7 @@ There are exactly three visible failure channels — nothing throws invisibly.
 ### `Option` and `Result`
 
 `Option<T>` replaces `null`/`undefined`; `Result<T, E>` is recoverable
-failure. Convert between them explicitly (`.okOr(err)`, `.ok()`).
+failure. Convert between them explicitly (`okOr(o, err)`, `ok(r)`).
 
 ### `?` — propagate
 
@@ -535,13 +539,13 @@ failure. Convert between them explicitly (`.okOr(err)`, `.ok()`).
 
 ```flint
 function parseLevel(raw: String) -> Result<Int, String> {
-  let n = parseInt(raw).okOr("not an integer")?
+  let n = okOr(parseInt(raw), "not an integer")?
   if n < 0 or n > 10 { Err("out of range") } else { Ok(n) }
 }
 ```
 
 Error types must match **exactly** (no implicit conversion) — widen with
-`.mapErr(f)` first. Mixing `Option` into a `Result` context needs `.okOr(e)`.
+`mapErr(r, f)` first. Mixing `Option` into a `Result` context needs `okOr(o, e)`.
 
 ### `throws` — the exception effect (colored, like `async`)
 
@@ -550,18 +554,18 @@ caller to share the color; anywhere else, `try` discharges to a `Result`:
 
 ```flint
 function decode(u: Unknown) -> AppConfig throws DecodeError {
-  let port = u.int("port")       // colored callee, colored caller: direct
-  let host = u.str("host")
+  let port = int(u, "port")      // colored callee, colored caller: direct
+  let host = str(u, "host")
   AppConfig { port, host }
 }
 
-let cfg = try decode(u)          // Result<AppConfig, DecodeError>
+let cfg = try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }   // Result<AppConfig, DecodeError>
 ```
 
 `Std.Exception.throw(e)` raises; `async function … -> T throws E` is a
-`Promise<T>` that may reject with the typed channel, discharged with
-`try await e`. The channel is part of the function type and the `.fli`;
-panics are never caught by `try`.
+`Promise<T>` that may reject with the typed channel, discharged with a
+`try { await e } catch (e: E) { … }` block. The channel is part of the function
+type and the `.fli`; panics are never caught by `try`.
 
 ### `!` — unwrap or panic
 
@@ -582,7 +586,7 @@ import Std.Except (Except)     // type Except<T> = Result<T, JsError>
 foreign function jsonParse(s: String) -> Json throws JsError   // body: companion .ffi.js
 
 function config(s: String) -> Except<Json> {
-  try jsonParse(s)             // discharge the color: Result<Json, JsError>
+  try { Ok(jsonParse(s)) } catch (e: JsError) { Err(e) }   // discharge the color: Result<Json, JsError>
 }
 ```
 
@@ -628,7 +632,7 @@ means "await, then propagate":
 
 ```flint
 async function fetchUser(id: Int) -> Result<User, HttpError> = do {
-  let resp <- httpGet("/u/${intToString(id)}")
+  let resp <- httpGet(`/u/${intToString(id)}`)
   let user = parseUser(resp.body)?
   pure(user)
 }
@@ -692,7 +696,7 @@ the glue — the companion may throw and reject freely.
 ## Keywords
 
 **Reserved:**
-`module import as type enum trait impl function foreign async throws try
+`module import as type enum trait impl function foreign async throws try catch
 let return for in if else match do await derive and or not true false pure
 export infixl infixr infix`
 

@@ -27,6 +27,19 @@ Upper      Except
 LParen    
 Upper      Except
 RParen    
+Import      [NL,SOL]
+Upper      Std
+Dot       
+Upper      Unknown
+LParen    
+Upper      Unknown
+Comma     
+Ident      asInt
+Comma     
+Ident      asString
+Comma     
+Ident      field
+RParen    
 Enum        [NL,SOL]
 Upper      Shape
 LBrace    
@@ -147,11 +160,12 @@ Ident      fold
 LParen    
 NumberLit  0.0
 Comma     
-Pipe      
+LParen    
 Ident      acc
 Comma     
 Ident      s
-Pipe      
+RParen    
+FatArrow  
 Ident      acc
 Plus      
 Ident      area
@@ -191,13 +205,16 @@ Ident      s
 In        
 Ident      shapes
 LBrace    
-Ident      acc  [NL,SOL]
+Upper      Ref  [NL,SOL]
 Dot       
 Ident      modify
 LParen    
-Pipe      
+Ident      acc
+Comma     
+LParen    
 Ident      n
-Pipe      
+RParen    
+FatArrow  
 Ident      n
 Plus      
 Ident      area
@@ -206,10 +223,11 @@ Ident      s
 RParen    
 RParen    
 RBrace      [NL,SOL]
-Ident      acc  [NL,SOL]
+Upper      Ref  [NL,SOL]
 Dot       
 Ident      read
 LParen    
+Ident      acc
 RParen    
 RBrace      [NL,SOL]
 RBrace      [NL,SOL]
@@ -231,14 +249,16 @@ LBrace
 Let         [NL,SOL]
 Ident      n
 Eq        
+LParen    
 Ident      parseInt
 LParen    
 Ident      raw
 RParen    
-Dot       
+OpSym      |>
 Ident      okOr
 LParen    
 StrLit     \"not an integer\"
+RParen    
 RParen    
 Question  
 If          [NL,SOL]
@@ -252,12 +272,12 @@ IntLit     10
 LBrace    
 Upper      Err  [NL,SOL]
 LParen    
-StrBegin   \"out of range: ${
+TemplateBegin
 Ident      intToString
 LParen    
 Ident      n
 RParen    
-StrEnd     }\"
+TemplateEnd
 RParen    
 RBrace      [NL,SOL]
 Else      
@@ -277,7 +297,7 @@ Colon
 Upper      String
 RParen    
 Arrow     
-Upper      Json
+Upper      Unknown
 Throws    
 Upper      JsError
 Foreign     [NL,SOL]
@@ -311,26 +331,42 @@ Ident      json
 Eq        
 LParen    
 Try       
+LBrace    
+Upper      Ok
+LParen    
 Ident      jsonParse
 LParen    
 Ident      raw
 RParen    
 RParen    
+RBrace    
+Catch     
+LParen    
+Ident      e
+Colon     
+Upper      JsError
+RParen    
+LBrace    
+Upper      Err
+LParen    
+Ident      e
+RParen    
+RBrace    
+RParen    
 Question  
 Let         [NL,SOL]
 Ident      id
 Eq        
+LParen    
 Ident      json
-Dot       
+OpSym      |>
 Ident      field
 LParen    
 StrLit     \"id\"
 RParen    
-Dot       
+OpSym      |>
 Ident      asInt
-LParen    
-RParen    
-Dot       
+OpSym      |>
 Ident      okOr
 LParen    
 Upper      JsError
@@ -338,26 +374,27 @@ LParen
 StrLit     \"bad id\"
 RParen    
 RParen    
+RParen    
 Question  
 Let         [NL,SOL]
 Ident      name
 Eq        
+LParen    
 Ident      json
-Dot       
+OpSym      |>
 Ident      field
 LParen    
 StrLit     \"name\"
 RParen    
-Dot       
+OpSym      |>
 Ident      asString
-LParen    
-RParen    
-Dot       
+OpSym      |>
 Ident      okOr
 LParen    
 Upper      JsError
 LParen    
 StrLit     \"bad name\"
+RParen    
 RParen    
 RParen    
 Question  
@@ -485,12 +522,12 @@ Ident      shapes
 RParen    
 Ident      println  [NL,SOL]
 LParen    
-StrBegin   \"total area = ${
+TemplateBegin
 Ident      numberToString
 LParen    
 Ident      total
 RParen    
-StrEnd     }\"
+TemplateEnd
 RParen    
 RBrace      [NL,SOL]
 Eof         [NL,SOL]

@@ -291,145 +291,52 @@ fn backtick_template_escaped_dollar_suppresses_interp() {
     assert_eq!(kinds(src), &[TokenKind::TemplateStr]);
 }
 
+// ---- plain-string `${` is inert (revision 2026-07-08) -------------------
+// Interpolation lives ONLY in backtick templates; a `${` inside a plain `"…"`
+// string is ordinary text and the whole string is a single `StrLit` token.
+
 #[test]
-fn interpolation_simple() {
-    // "a ${x} b"
+fn plain_string_dollar_brace_is_inert() {
+    // "a ${x} b" is ONE StrLit — no StrBegin/StrMid/StrEnd, no interpolation.
     let src = r#""a ${x} b""#;
-    assert_eq!(
-        kinds(src),
-        &[TokenKind::StrBegin, TokenKind::Ident, TokenKind::StrEnd,]
-    );
-    // Spans are delimiter-inclusive: StrBegin covers `"a ${`, StrEnd covers `} b"`.
-    assert_eq!(texts(src), &["\"a ${", "x", "} b\""]);
+    assert_eq!(kinds(src), &[TokenKind::StrLit]);
+    // The `${x}` is preserved verbatim inside the literal's text.
+    assert_eq!(texts(src), &[r#""a ${x} b""#]);
 }
 
 #[test]
-fn interpolation_multi() {
-    // "a ${x} ${y} z"  -> Begin id Mid id End
+fn plain_string_multi_dollar_brace_is_inert() {
+    // Multiple `${…}` runs are all inert text — still one StrLit.
     let src = r#""a ${x} ${y} z""#;
-    assert_eq!(
-        kinds(src),
-        &[
-            TokenKind::StrBegin,
-            TokenKind::Ident,
-            TokenKind::StrMid,
-            TokenKind::Ident,
-            TokenKind::StrEnd,
-        ]
-    );
+    assert_eq!(kinds(src), &[TokenKind::StrLit]);
+    assert_eq!(texts(src), &[r#""a ${x} ${y} z""#]);
+    // Even a nested-looking brace run stays inert.
+    assert_eq!(kinds(r#""${ {a} }""#), &[TokenKind::StrLit]);
+    assert_eq!(kinds(r#""v=${f(a)}""#), &[TokenKind::StrLit]);
 }
 
 #[test]
-fn interpolation_with_call_and_braces() {
-    // "${f(a) + g}" plus a record `${ {x} }` shows brace-depth counting.
-    let src = r#""v=${f(a)}""#;
-    assert_eq!(
-        kinds(src),
-        &[
-            TokenKind::StrBegin,
-            TokenKind::Ident,
-            TokenKind::LParen,
-            TokenKind::Ident,
-            TokenKind::RParen,
-            TokenKind::StrEnd,
-        ]
-    );
-    // `${` with a nested brace block inside the interpolation.
-    let src2 = r#""${ {a} }""#;
-    assert_eq!(
-        kinds(src2),
-        &[
-            TokenKind::StrBegin,
-            TokenKind::LBrace,
-            TokenKind::Ident,
-            TokenKind::RBrace,
-            TokenKind::StrEnd,
-        ]
-    );
-}
-
-#[test]
-fn interpolation_nested_string() {
-    // A string inside an interpolation inside a string.
-    // "a ${ "b ${c} d" } e"
-    let src = r#""a ${ "b ${c} d" } e""#;
-    assert_eq!(
-        kinds(src),
-        &[
-            TokenKind::StrBegin, // "a $
-            TokenKind::StrBegin, // "b $
-            TokenKind::Ident,    // c
-            TokenKind::StrEnd,   // } d"
-            TokenKind::StrEnd,   // } e"
-        ]
-    );
-}
-
-#[test]
-fn interpolation_spans_are_delimiter_inclusive() {
-    // StrBegin covers the opening `"` through `${`; StrMid covers `}` through
-    // the next `${`; StrEnd covers the last `}` through the closing `"`.
-    let src = r#""a ${x} ${y} z""#;
-    assert_eq!(texts(src), &["\"a ${", "x", "} ${", "y", "} z\""]);
-}
-
-#[test]
-fn interpolation_strmid_is_non_zero_width() {
-    // `"${a}${b}"`: with delimiter-inclusive spans the StrMid covers `}${`, so
-    // it is NOT zero-width (it spans three bytes).
-    let src = r#""${a}${b}""#;
-    assert_eq!(
-        kinds(src),
-        &[
-            TokenKind::StrBegin,
-            TokenKind::Ident,
-            TokenKind::StrMid,
-            TokenKind::Ident,
-            TokenKind::StrEnd,
-        ]
-    );
-    assert_eq!(texts(src), &["\"${", "a", "}${", "b", "}\""]);
-    // Assert the StrMid token really has positive width.
-    let toks = lex_ok(src);
-    let mid = toks
-        .iter()
-        .find(|t| t.kind == TokenKind::StrMid)
-        .expect("StrMid present");
+fn plain_string_backslash_dollar_is_unknown_escape() {
+    // `\$` was a template-only escape (it suppresses interpolation there). In a
+    // plain string there is no interpolation to suppress, so `\$` is now an
+    // ordinary unknown escape, diagnosed like any other (`\q`, …).
+    let diags = lex_err(r#""a \$ b""#);
     assert!(
-        mid.span.end > mid.span.start,
-        "StrMid must be non-zero-width, got {:?}",
-        mid.span
+        diags.iter().any(|d| d.message.contains("unknown escape")),
+        "expected unknown-escape diagnostic for `\\$` in a plain string, got {:?}",
+        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }
 
 #[test]
-fn interp_close_brace_clears_newline_flags() {
-    // A newline INSIDE an interpolation must not leak a statement break onto the
-    // resumed string piece: `"${x\n}tail"` — the StrEnd (`}tail"`) has neither
-    // NEWLINE_BEFORE nor STARTS_LINE.
-    let t = lex_ok("\"${x\n}tail\"");
-    let end = t
-        .iter()
-        .find(|t| t.kind == TokenKind::StrEnd)
-        .expect("StrEnd present");
-    assert!(
-        !end.newline_before(),
-        "StrEnd should not carry NEWLINE_BEFORE"
-    );
-    assert!(!end.starts_line(), "StrEnd should not carry STARTS_LINE");
-}
-
-#[test]
-fn eof_inside_interpolation_is_diagnosed() {
-    // EOF while an interpolation (and its enclosing string) is still open must
-    // produce at least one unterminated-string diagnostic and an Error token.
-    for src in ["\"abc${", "\"${x", "\"${\"${"] {
+fn eof_inside_unterminated_string_is_diagnosed() {
+    // An unterminated string (plain or template) must produce an
+    // unterminated-string diagnostic and an Error token, never a panic. The
+    // `${` here is inert in the plain cases; the template case keeps the
+    // interpolation open at EOF.
+    for src in ["\"abc${", "\"unterminated", "`t ${x", "`abc"] {
         let interner = Interner::new();
         let (tokens, diags) = lex(F, src, &interner);
-        assert!(
-            !diags.is_empty(),
-            "expected a diagnostic for open interpolation {src:?}"
-        );
         assert!(
             diags
                 .iter()
@@ -441,11 +348,8 @@ fn eof_inside_interpolation_is_diagnosed() {
             tokens.iter().any(|t| t.kind == TokenKind::Error),
             "expected an Error token for {src:?}"
         );
-        // Never panics and still terminates with exactly one Eof.
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
-    // A bare `"${ (` (open paren too) is also diagnosed, not silently accepted.
-    assert!(!lex_err("\"${ (").is_empty());
 }
 
 // ---- comments -----------------------------------------------------------

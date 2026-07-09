@@ -35,12 +35,12 @@ and source names are untouched.
 | `let x = e` | `const x = e` (always `const` — Flint is immutable) |
 | `if c { a } else { b }` (expr) | `(c ? a : b)` or an IIFE block if multi-statement |
 | `for x in xs { … }` (effect-only) | `for (const x of xs) { … }` — runs each effect; no accumulator |
-| `Ref.new(v)` / `r.read()` / `r.write(v)` / `r.modify(f)` | `{ value: v }` / `r.value` / `r.value = v` / `r.value = f(r.value)` (the only place a JS `let`/reassignment is emitted) |
+| `Ref.new(v)` / `Ref.read(r)` / `Ref.write(r, v)` / `Ref.modify(r, f)` | `{ value: v }` / `r.value` / `r.value = v` / `r.value = f(r.value)` (the only place a JS `let`/reassignment is emitted) |
 | `match` | `switch (v.tag)` with binding destructure |
 | `a ++ b` | `a.concat(b)` (Array) / `a + b` (String) |
-| `"hi ${n}"` | `` `hi ${n}` `` |
+| `` `hi ${n}` `` | `` `hi ${n}` `` |
 | `xs \|> f \|> g` | `g(f(xs))` — `|>` is a std operator alias (`infixl 1 applyTo as |>`), inlined at the call |
-| `x.f(y)` (UFCS) | `f(x, y)` |
+| `x \|> f(y)` | `f(x, y)` — the pipe splices the left operand as the first argument |
 
 ## The error operators
 
@@ -71,7 +71,7 @@ const x = _r._0;
 A `foreign` binding colored `throws JsError` (sync or `async`) gets a glue
 wrapper that **normalizes**: any raw JS failure becomes the typed channel
 (`FlintRaise` carrying a `JsError`); colored callers propagate it natively,
-and `try` / `try await` discharge it to `Result`. The shared helper
+and a `try { … } catch (e: E) { … }` block discharges it to `Result`. The shared helper
 (a) never re-wraps `FlintPanic`/`FlintRaise`, and (b) stringifies totally
 (`safeShow`; an evil `toString` cannot throw inside the catch):
 
@@ -113,7 +113,7 @@ trust-boundary rules: `docs/monads-and-effects.md` §4.
 ## Traits → dictionaries
 
 ```flint
-function describe<T: Show>(x: T) -> String = "= ${show(x)}"
+function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 ```
 ```js
 function describe($Show, x) { return `= ${$Show.show(x)}`; }
@@ -183,10 +183,12 @@ Details: `docs/monads-and-effects.md` §5.
 
 A `throws E` function compiles to a **plain JS function** that may throw
 `FlintRaise(e)`; colored callers just call it (JS exception propagation IS
-the lowering). `try e` compiles to an inline try/catch that catches ONLY
-`FlintRaise` (re-throwing `FlintPanic` and foreign junk) and yields the
-`Result`. `async … throws E` rejects with `FlintRaise(E)`; `try await e`
-catches the rejection the same way. Zero cost on the happy path.
+the lowering). A `try { … } catch (e: E) { … }` block compiles to an inline
+try/catch that catches ONLY `FlintRaise` (re-throwing `FlintPanic` and foreign
+junk), binds `e` to the raised value, and runs the catch block — both arms
+producing the same type. `async … throws E` rejects with `FlintRaise(E)`; a
+`try { await e } catch (e: E) { … }` block catches the rejection the same way.
+Zero cost on the happy path.
 
 ## Foreign members (companion-file FFI)
 

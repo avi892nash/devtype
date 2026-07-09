@@ -986,10 +986,6 @@ impl<'a> Printer<'a> {
                 self.write_expr(e);
                 self.push(")");
             }
-            ExprKind::TryExpr(e) => {
-                self.push("try ");
-                self.write_expr_prec(e, PREC_POSTFIX);
-            }
             ExprKind::TryCatch {
                 try_block,
                 binder,

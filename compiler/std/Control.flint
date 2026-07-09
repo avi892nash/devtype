@@ -76,7 +76,7 @@ export trait Functor<F<_>> {
 export trait Monad<M<_>> {
   function pure<A>(x: A) -> M<A>
   function bind<A, B>(self: M<A>, f: (A) -> M<B>) -> M<B>
-  function then<A, B>(self: M<A>, next: M<B>) -> M<B> = self.bind(|_| next)
+  function then<A, B>(self: M<A>, next: M<B>) -> M<B> = bind(self, (_) => next)
 }
 
 // --- The four compiler-known instances -------------------------------------

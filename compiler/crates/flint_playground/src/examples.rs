@@ -33,10 +33,10 @@ const EFFECTS: &str = r#"module Play.Effects
 import Std.Number (parseInt)
 
 // `?` propagates failure in the Result channel; `okOr` turns an Option
-// into a Result so it can be propagated.
+// into a Result so it can be propagated (piped in with `|>`).
 
 export function parseLevel(raw: String) -> Result<Int, String> {
-  let n = parseInt(raw).okOr("not an integer")?
+  let n = (parseInt(raw) |> okOr("not an integer"))?
   if n < 0 or n > 10 {
     Err("out of range")
   } else {

@@ -1288,10 +1288,15 @@ impl<'a> Parser<'a> {
                 }))
             }
             TokenKind::Import => self.parse_dyn_import(),
-            TokenKind::Pipe => self.parse_lambda(),
-            // `||` lexes as an OpSym (M1). An empty-param lambda therefore
-            // begins with OpSym("||"): special-case it here (documented choice).
-            TokenKind::OpSym if self.cur_op_is("||") => self.parse_lambda_empty(),
+            // Pipe-lambdas (`|a, b| e`) were retired (revision 2026-07-08) in
+            // favour of the JS arrow form `(a, b) => e`. A `|` (or `||`) in
+            // expression position is now a parse error with a targeted message.
+            TokenKind::Pipe => Err(self.err_here(
+                "pipe-lambda syntax `|params| body` was removed; use the JS arrow form `(params) => body` (an empty lambda is `() => body`)",
+            )),
+            TokenKind::OpSym if self.cur_op_is("||") => Err(self.err_here(
+                "pipe-lambda syntax `|| body` was removed; use the JS arrow form `() => body`",
+            )),
 
             _ => {
                 let e = self.err_here("expected an expression");
@@ -1736,35 +1741,18 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    /// grammar `TryExpr = "try" (AwaitExpr | TryOperand)`. `TryOperand` is a
-    /// primary with await-style postfixes only (no trailing `?`/`!`).
+    /// `try` opens the block handler `TryCatchExpr`. The old `try expr` /
+    /// `try await expr` operand form was retired (revision 2026-07-08): a `try`
+    /// NOT followed by `{` is a parse error pointing at the `try/catch` block
+    /// construct. One-token, LL(1).
     fn parse_try_expr(&mut self) -> PResult<ExprId> {
         let start = self.expect(TokenKind::Try, "`try`")?.span;
-        // Dispatch (revision 2026-07-08): a `{` immediately after `try` commits
-        // to the block-expression `TryCatchExpr`; anything else is the old
-        // `TryExpr` operand form. One-token, LL(1).
         if self.at(TokenKind::LBrace) {
             return self.parse_try_catch(start);
         }
-        // TryExpr = "try" (AwaitExpr | TryOperand). The operand is either a
-        // full `await ...` expression or a primary with await-style postfixes
-        // (no trailing `?`/`!`). Either way, a trailing `?`/`!` after the whole
-        // `try ...` is picked up by the enclosing PostfixExpr.
-        let operand = if self.at(TokenKind::Await) {
-            let awstart = self.span_here();
-            let (aw_operand, aw_span) = self.parse_await(awstart)?;
-            self.ast.push_expr(Expr {
-                kind: ExprKind::Await(aw_operand),
-                span: aw_span,
-            })
-        } else {
-            self.parse_try_operand(start)?
-        };
-        let span = start.to(self.ast.expr(operand).span);
-        Ok(self.ast.push_expr(Expr {
-            kind: ExprKind::TryExpr(operand),
-            span,
-        }))
+        Err(self.err_here(
+            "the `try expr` expression form was removed; handle exceptions with a `try { ... } catch (e: E) { ... }` block (to reify one as a value, write `try { Ok(f(x)) } catch (e: E) { Err(e) }`)",
+        ))
     }
 
     /// grammar `TryCatchExpr = "try" Block "catch" "(" Ident ":" Type ")" Block`
@@ -1789,12 +1777,6 @@ impl<'a> Parser<'a> {
             },
             span,
         }))
-    }
-
-    /// grammar `TryOperand = PrimaryExpr AwaitPostfix*` (no `?`/`!`).
-    fn parse_try_operand(&mut self, _start: Span) -> PResult<ExprId> {
-        let base = self.parse_primary_expr()?;
-        self.parse_await_postfixes(base)
     }
 
     /// grammar `AwaitExpr = "await" AwaitOperand`, where
@@ -1868,20 +1850,6 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    /// grammar `LambdaExpr = "|" LambdaParams? "|" (Expr | Block)`.
-    fn parse_lambda(&mut self) -> PResult<ExprId> {
-        let start = self.expect(TokenKind::Pipe, "`|`")?.span;
-        let mut params = Vec::new();
-        if !self.at(TokenKind::Pipe) {
-            params.push(self.parse_lambda_param()?);
-            while self.eat(TokenKind::Comma) {
-                params.push(self.parse_lambda_param()?);
-            }
-        }
-        self.expect(TokenKind::Pipe, "`|` to close lambda params")?;
-        self.parse_lambda_body(start, params)
-    }
-
     /// Scan from a `(` at the cursor to its matching `)`, returning whether that
     /// `)` is immediately followed by `=>` — the cover-grammar signal that the
     /// paren group is a lambda parameter list (grammar `LambdaExpr`,
@@ -1933,14 +1901,6 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RParen, "`)` to close lambda parameters")?;
         self.expect(TokenKind::FatArrow, "`=>` in lambda")?;
         self.parse_lambda_body(start, params)
-    }
-
-    /// The empty-param lambda `|| body`: the `||` lexed as a single OpSym, so
-    /// we consume that OpSym in place of the two `|` delimiters (documented
-    /// choice — see module docs / grammar Lambda note).
-    fn parse_lambda_empty(&mut self) -> PResult<ExprId> {
-        let start = self.bump().span; // consume OpSym("||")
-        self.parse_lambda_body(start, Vec::new())
     }
 
     fn parse_lambda_body(&mut self, start: Span, params: Vec<LambdaParam>) -> PResult<ExprId> {

@@ -478,11 +478,13 @@ fn enum_record_variant_is_tagged_but_record_type_is_not() {
 
 #[test]
 fn interpolation_to_template_literal() {
+    // Interpolation lives only in backtick templates now (revision 2026-07-08),
+    // and a template emits a byte-identical JS template literal.
     let js = emit(
         "I",
         "I",
         "module I\n\
-         export function greet(n: String) -> String = \"hi ${n}!\"\n",
+         export function greet(n: String) -> String = `hi ${n}!`\n",
     );
     assert_has(&js, "return `hi ${n}!`;");
 }
@@ -494,7 +496,7 @@ fn lambda_and_reserved_word_rename() {
         "L",
         "module L\n\
          export function pick(class: Int) -> Int = class\n\
-         export function adder() -> (Int) -> Int = |x| x + 1\n",
+         export function adder() -> (Int) -> Int = (x) => x + 1\n",
     );
     // `class` is a JS reserved word -> `class$`.
     assert_has(&js, "function pick(class$)");
@@ -704,7 +706,7 @@ fn effect_do_block_is_one_thunk() {
          export function go() -> Effect<Int> {\n\
            do {\n\
              let r <- Ref.new(0)\n\
-             r.read()\n\
+             Ref.read(r)\n\
            }\n\
          }\n",
     );

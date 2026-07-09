@@ -6,7 +6,7 @@
 //! completes it with the EFFECT lowerings: the four flat `do` forms plus the
 //! user-monad `bind`/`pure` chain ([`Emitter::emit_do_tail`]), `?` propagation
 //! per the C1–C9 table ([`Emitter::lower_qmark`]), the `throws`/`try` catch
-//! fence ([`Emitter::lower_tryexpr`]), the `async`/`await` calling convention,
+//! fence (the `try`/`catch` block lowering), the `async`/`await` calling convention,
 //! foreign normalization glue ([`Emitter::emit_foreign_wrapper`]), and
 //! trait-dictionary threading for bound-polymorphic calls
 //! ([`Emitter::dict_args_for_call`]).
@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use flint_base::{DefId, Interner, Symbol};
 use flint_syntax::ast::*;
 
-use flint_check::hir::{DoKind, HirTables, LitVal, QMarkTarget, Resolution, TryShape};
+use flint_check::hir::{DoKind, HirTables, LitVal, QMarkTarget, Resolution};
 use flint_check::{Analysis, ModuleId, Signature, TypeInfo};
 use flint_types::ty::Ty;
 
@@ -1326,7 +1326,6 @@ impl<'a> Emitter<'a> {
             // and wrap in an IIFE only when preamble was produced (a bare
             // `await e` stays a plain expression).
             ExprKind::Try(_)
-            | ExprKind::TryExpr(_)
             | ExprKind::Await(_)
             | ExprKind::Pure(_)
             | ExprKind::Do { .. }
@@ -1905,7 +1904,6 @@ impl<'a> Emitter<'a> {
                 let v = self.lower_val(s, *inner, out, ind);
                 self.lower_qmark(s, e, *inner, v, out, ind)
             }
-            ExprKind::TryExpr(inner) => self.lower_tryexpr(s, e, *inner, out, ind),
             ExprKind::Await(inner) => {
                 let operand = self.lower_val(s, *inner, out, ind);
                 let direct = s
@@ -1978,42 +1976,6 @@ impl<'a> Emitter<'a> {
             }
         }
         format!("{tmp}._0")
-    }
-
-    /// `try e` / `try await e` — the single inline catch fence: `FlintRaise`
-    /// discharges to `Err(value)`, everything else (panics, foreign junk)
-    /// re-propagates. Yields the `Result` in a fresh temp.
-    fn lower_tryexpr(
-        &self,
-        s: Src,
-        e: ExprId,
-        inner: ExprId,
-        out: &mut Vec<String>,
-        ind: usize,
-    ) -> String {
-        self.use_runtime("FlintRaise");
-        let t = self.fresh();
-        let await_kw = if s.tables.try_shapes.get(&e) == Some(&TryShape::Await) {
-            "await "
-        } else {
-            ""
-        };
-        let v = self.expr(s, inner);
-        push(out, ind, &format!("let {t};"));
-        push(
-            out,
-            ind,
-            &format!("try {{ {t} = {{ tag: \"Ok\", _0: {await_kw}{v} }}; }}"),
-        );
-        push(out, ind, "catch (e) {");
-        push(out, ind + 1, "if (!(e instanceof FlintRaise)) throw e;");
-        push(
-            out,
-            ind + 1,
-            &format!("{t} = {{ tag: \"Err\", _0: e.value }};"),
-        );
-        push(out, ind, "}");
-        t
     }
 
     /// `pure(x)` outside a `do` block: lift `x` into the expected monad by the
@@ -2488,7 +2450,6 @@ fn push(out: &mut Vec<String>, ind: usize, s: &str) {
 fn has_effect(s: Src, e: ExprId) -> bool {
     match &s.ast.expr(e).kind {
         ExprKind::Try(_)
-        | ExprKind::TryExpr(_)
         | ExprKind::TryCatch { .. }
         | ExprKind::Await(_)
         | ExprKind::Pure(_)

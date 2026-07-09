@@ -2,4 +2,4 @@
 source: crates/flint_syntax/tests/decl_tests.rs
 expression: sexp
 ---
-(file (module App.Editor.Mount) (import App.Editor.Api (items (Doc))) (export fn mount (params (root (app Dom)) (doc (app Doc))) -> (app Effect (app Unit)) (body (block (result (call (id println) (interp (str "\"mounting editor for doc ${") (call (id intToString) (field (id doc) id)) (str "}\""))))))) (export fn toolbar (params (root (app Dom))) -> (app Effect (app Unit)) (body (block (result (call (id println) (strlit "toolbar ready")))))) (fn layout (params (doc (app Doc))) -> (app String) (body (field (id doc) body))))
+(file (module App.Editor.Mount) (import App.Editor.Api (items (Doc))) (export fn mount (params (root (app Dom)) (doc (app Doc))) -> (app Effect (app Unit)) (body (block (result (call (id println) (template (str "`mounting editor for doc ${") (call (id intToString) (field (id doc) id)) (str "}`"))))))) (export fn toolbar (params (root (app Dom))) -> (app Effect (app Unit)) (body (block (result (call (id println) (strlit "toolbar ready")))))) (fn layout (params (doc (app Doc))) -> (app String) (body (field (id doc) body))))

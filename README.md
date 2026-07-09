@@ -35,7 +35,7 @@ function run() -> Result<Int, String> {
 | **Ditch constructs that blow up compile time** | No whole-program inference, no structural subtyping, no type-level computation. See below. |
 | **Compile speed like TypeScript (or better)** | Type-checking is **per-declaration**: each function checks against its own signature, so checking is parallel and incremental. |
 | **Rust-like Flow monad** | `Result<T,E>` & `Option<T>` are built in, with the `?` operator. A general `do { }` do-block covers any `Monad` (a real trait, HKT-lite), and the four known monads — `Option`, `Result`, `Effect`, `Promise` — get **normative flat JS**: early returns, one thunk, native `async/await`. Never a bind chain. Deep fallible pipelines use the `throws` effect (colored like `async`) with one `try` at the boundary. |
-| **try/catch type safety** | Fallibility is a typed, `async`-like effect: `function f(...) -> T throws E` colors its callers; `try e` / `try await e` discharge to `Result<T, E>` (= `Except<T>` when `E = JsError`). FFI bindings are colored `throws JsError`; the glue normalizes raw JS failures into the typed channel, and panics are never caught. |
+| **try/catch type safety** | Fallibility is a typed, `async`-like effect: `function f(...) -> T throws E` colors its callers; a `try { … } catch (e: E) { … }` block (shaped like `if`/`else`, both arms the same type) discharges to `Result<T, E>` (= `Except<T>` when `E = JsError`). FFI bindings are colored `throws JsError`; the glue normalizes raw JS failures into the typed channel, and panics are never caught. |
 | **No JS weirdness** | No `null`/`undefined`, no truthiness, no implicit coercion, no `this` games. `==` is structural. |
 | **Easier than ReScript & Flow** | Familiar braces + `enum`/`match`/`trait`/`impl`/`async`/`await`, Rust/TS-shaped, no point-free operator soup. |
 | **Module system & bundling** | `export` visibility, dotted-path imports, automatic type-only erasure, typed `import … with { type: "json" }` assets, `foreign` companion-file FFI for npm/JS, type-safe fallible `import()` code splitting, provable tree-shaking, `.fli` incremental interfaces. |
@@ -82,10 +82,10 @@ dependencies, orphan instances, and lazy evaluation. Instances are **coherent**
 | `null` / `undefined` | Removed. Absence is `Option<T>` (`Some`/`None`). |
 | `if (x)` truthiness | `if` requires a `Bool`. `if ("") {}` won't compile. |
 | `==` vs `===`, coercion | One `==`, structural, via the `Eq` trait. No coercion anywhere. |
-| `1 + "2"` | `+` is numeric only. String/array join is `++` or `"${}"` interpolation. |
+| `1 + "2"` | `+` is numeric only. String/array join is `++` or `` `${}` `` template interpolation. |
 | `var`, hoisting, reassignment | Everything is immutable — `let` only, no `mut`, no reassignment. Mutation exists solely as `Ref<T>` inside `Effect` (PureScript-style), so pure functions stay pure. |
-| `this`, prototype surprises | No `this`. Methods are functions; `x.f(y)` is sugar for `f(x, y)` (UFCS). |
-| Uncaught exceptions | Every throw is typed: `throws E` is part of the signature, propagation requires the caller's color, and `try` reifies to `Result`. Raw JS failures are normalized into the typed channel at the FFI glue. Panics (`!`) are never caught — the only crash channel. |
+| `this`, prototype surprises | No `this`. Methods are ordinary functions, called free-standing (`f(x, y)`) or with the pipe (`x \|> f(y)` == `f(x, y)`). |
+| Uncaught exceptions | Every throw is typed: `throws E` is part of the signature, propagation requires the caller's color, and a `try { … } catch (e: E) { … }` block reifies to `Result`. Raw JS failures are normalized into the typed channel at the FFI glue. Panics (`!`) are never caught — the only crash channel. |
 | Float-only numbers | `Int` (safe integer) and `Number` (f64) are distinct; conversions are explicit. |
 
 ---
@@ -102,7 +102,7 @@ import Domain.UserId (UserId)
 
 export type Session = { export user: String, export token: String }
 export function login(user: String) -> Option<Session> { /* ... */ }
-function mint(user: String) -> String = "tok:${user}"   // private: shaken
+function mint(user: String) -> String = `tok:${user}`   // private: shaken
 ```
 
 - **Visibility** — private by default; `export` (TS-style) is the interface;
@@ -152,7 +152,7 @@ foreign function readFile(path: String) -> String throws JsError
 
 function loadWidth(path: String) -> Number throws JsError {
   let text = readFile(path)               // colored caller: direct, propagates
-  parseNumber(text).okOr(JsError("not a number"))?   // Result lifts via C9
+  okOr(parseNumber(text), JsError("not a number"))?   // Result lifts via C9
 }
 
 // general monadic do-notation when `?` isn't enough

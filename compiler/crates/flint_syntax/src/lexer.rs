@@ -532,9 +532,13 @@ impl<'a> Lexer<'a> {
                     self.pos += 1;
                     self.lex_string_escape(template);
                 }
-                Some(b'$') if self.peek2() == Some(b'{') => {
+                Some(b'$') if template && self.peek2() == Some(b'{') => {
+                    // Interpolation lives ONLY in backtick templates (grammar
+                    // revision 2026-07-08). In a plain `"…"` string a `${` is
+                    // inert text — it falls through to the ordinary-char arm
+                    // below and is copied verbatim into the `StrLit`.
                     // Consume `${` so the emitted segment is delimiter-inclusive
-                    // (StrBegin/StrMid ends at the `${`, both bytes included).
+                    // (TemplateBegin/TemplateMid ends at the `${`, both bytes included).
                     self.pos += 2; // consume `${`
                     self.emit(begin, start);
                     // Enter interpolation: mark the enclosing string (recording
@@ -586,7 +590,12 @@ impl<'a> Lexer<'a> {
     /// accepted (it is meaningless — and thus a "bad escape" — in quoted
     /// strings and char literals).
     fn lex_escape_ctx(&mut self, esc_start: usize, template: bool) {
-        if template && self.peek() == Some(b'`') {
+        // `` \` `` and `\$` are TEMPLATE-only escapes (grammar revision
+        // 2026-07-08): `\$` suppresses interpolation in a backtick template. In
+        // a plain `"…"` string neither is meaningful — `\$` is now an ordinary
+        // unknown escape (there is no interpolation to suppress), handled by the
+        // bad-escape arm below exactly like any other unknown escape.
+        if template && matches!(self.peek(), Some(b'`') | Some(b'$')) {
             self.pos += 1;
             return;
         }
@@ -595,7 +604,7 @@ impl<'a> Lexer<'a> {
                 let span = self.span(esc_start, self.pos);
                 self.error(span, "unterminated escape at end of input");
             }
-            Some(b'n' | b'r' | b't' | b'0' | b'\\' | b'"' | b'\'' | b'$') => {
+            Some(b'n' | b'r' | b't' | b'0' | b'\\' | b'"' | b'\'') => {
                 self.pos += 1;
             }
             Some(b'u') => {

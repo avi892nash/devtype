@@ -90,28 +90,56 @@ Ident      u
 Eq        
 LParen    
 Try       
+LBrace    
+Upper      Ok
+LParen    
 Ident      parseJsonRaw
 LParen    
 Ident      text
 RParen    
 RParen    
-Dot       
-Ident      mapErr
+RBrace    
+Catch     
+LParen    
+Ident      e
+Colon     
+Upper      JsError
+RParen    
+LBrace    
+Upper      Err
 LParen    
 Upper      BadJson
+LParen    
+Ident      e
+RParen    
+RParen    
+RBrace    
 RParen    
 Question  
-LParen      [NL,SOL]
-Try       
+Try         [NL,SOL]
+LBrace    
+Upper      Ok
+LParen    
 Ident      decode
 LParen    
 Ident      u
 RParen    
 RParen    
-Dot       
-Ident      mapErr
+RBrace    
+Catch     
+LParen    
+Ident      e
+Colon     
+Upper      DecodeError
+RParen    
+LBrace    
+Upper      Err
 LParen    
 Upper      BadShape
+LParen    
+Ident      e
 RParen    
+RParen    
+RBrace    
 RBrace      [NL,SOL]
 Eof         [NL,SOL]

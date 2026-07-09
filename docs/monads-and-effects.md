@@ -60,7 +60,7 @@ the std instances satisfy. This matters at one observable point: in an
 inside the thunk), not once at block-construction time. Panic timing,
 and nontermination follow the
 per-run reading. The dictionaries for the known four still exist as real std
-values — explicit `m.bind(f)` calls work — `do` simply never consults them.
+values — explicit `bind(m, f)` calls work — `do` simply never consults them.
 
 **Why two layers?** The trait alone gives semantics and extensibility but a
 closure per bind; the known set alone gives fast JS but a closed, ad-hoc
@@ -85,14 +85,14 @@ export trait Functor<F<_>> {
 export trait Monad<M<_>> {
   function pure<A>(x: A) -> M<A>
   function bind<A, B>(self: M<A>, f: A -> M<B>) -> M<B>
-  function then<A, B>(self: M<A>, next: M<B>) -> M<B> = self.bind(|_| next)   // default
+  function then<A, B>(self: M<A>, next: M<B>) -> M<B> = bind(self, (_) => next)   // default
 }
 ```
 
 All methods are **n-ary** (`bind(self, f)` is a real 2-argument function,
 never curried — a key perf edge over PureScript). Monad laws (left/right
-identity, associativity) are documented API contracts, not checked. UFCS makes
-`m.bind(f)` an ordinary call. There is no supertrait machinery: `Monad` does
+identity, associativity) are documented API contracts, not checked. The pipe
+makes `m |> bind(f)` an ordinary call (`== bind(m, f)`). There is no supertrait machinery: `Monad` does
 not "extend" `Functor`; std provides both impls per monad. This avoids
 method-name-clash resolution rules and keeps trait lookup a flat
 `(trait, head)` key.
@@ -231,7 +231,7 @@ _f0: {
 
 `?` in contexts C1–C5 (§6) emits these same statements. The `Err` payload
 type must match the target's error type **exactly** (after alias expansion);
-convert first with `.mapErr(f)` — there is no implicit `From` conversion (§6,
+convert first with `mapErr(r, f)` — there is no implicit `From` conversion (§6,
 §9).
 
 ### 3.2 Effect → ONE thunk, sequential statements (guaranteed magic-do)
@@ -239,8 +239,8 @@ convert first with `.mapErr(f)` — there is no implicit `From` conversion (§6,
 ```flint
 function counter(xs: Array<Int>) -> Effect<Int> {
   do { let r <- Ref.new(0)
-         for x in xs { r.modify(|n| n + x) }
-         r.read() }
+         for x in xs { Ref.modify(r, (n) => n + x) }
+         Ref.read(r) }
 }
 ```
 
@@ -279,9 +279,9 @@ foreign async function fetchJson(url: String) -> Json throws JsError
 
 // the caller is COLORED — direct style, implicit propagation:
 async function loadProfile(id: Int) -> Profile throws JsError {
-  let user  = await fetchJson("/u/${intToString(id)}")
-  let posts = await fetchJson("/u/${intToString(id)}/posts")
-  Profile { name: user.name, postCount: posts.length() }
+  let user  = await fetchJson(`/u/${intToString(id)}`)
+  let posts = await fetchJson(`/u/${intToString(id)}/posts`)
+  Profile { name: user.name, postCount: length(posts) }
 }
 ```
 
@@ -291,8 +291,8 @@ async function loadProfile(id) {
   const posts = await fetchJson(`/u/${intToString(id)}/posts`);   // it just propagates
   return { name: user.name, postCount: posts.length };
 }
-// a NON-colored caller discharges the color:
-//   let r = try await loadProfile(7)      // Result<Profile, JsError> = Except<Profile>
+// a NON-colored caller discharges the color (inside an async function):
+//   let r = try { Ok(await loadProfile(7)) } catch (e: JsError) { Err(e) }   // Result<Profile, JsError> = Except<Profile>
 ```
 
 The one `async () => { … }` **is** the cold representation (`() => Promise`),
@@ -314,13 +314,13 @@ the discharge point is the `try` expression.
 import Std.Exception (throw)
 
 function decode(u: Unknown) -> AppConfig throws DecodeError {
-  let port = u.int("port")         // int : ... throws DecodeError — DIRECT call,
-  let host = u.str("host")         // caller is colored, propagation is implicit
+  let port = int(u, "port")        // int : ... throws DecodeError — DIRECT call,
+  let host = str(u, "host")        // caller is colored, propagation is implicit
   AppConfig { port, host }
 }
 
 // anywhere NOT colored with throws DecodeError:
-let cfg = try decode(u)            // Result<AppConfig, DecodeError>
+let cfg = try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }   // Result<AppConfig, DecodeError>
 ```
 
 ```js
@@ -328,7 +328,7 @@ let cfg = try decode(u)            // Result<AppConfig, DecodeError>
 function decode(u) {
   return { port: int(u, "port"), host: str(u, "host") };   // zero allocations
 }
-// try e  — the single catch fence:
+// try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }  — the single catch fence:
 let cfg;
 try { cfg = { tag: "Ok", _0: decode(u) }; }
 catch (e) {
@@ -341,15 +341,15 @@ The rules — each mirrors `async` exactly:
 
 - **Coloring.** Calling a `throws E` function directly requires the caller
   to be `throws E` (same `E` after alias expansion — no implicit widening).
-  Anywhere else the call must be discharged: `try e : Result<T, E>`
-  (`E-THROWS-CTX` otherwise; `try` on a non-throwing operand is
-  `E-TRY-PURE`).
+  Anywhere else the call must be handled in a `try { … } catch (e: E) { … }`
+  block, whose two arms produce the same type (`E-THROWS-CTX` otherwise; a
+  `try` block whose body cannot throw is `E-TRY-PURE`).
 - **Raising.** `Std.Exception.throw : <E, A>(e: E) -> A throws E` — an
   ordinary std function, legal only in a matching colored context.
 - **Async composition.** `async function f(...) -> T throws E` is a
   `Promise<T>` that may REJECT with the typed channel; `await f(x)` inside
-  an `async … throws E` caller propagates, and `try await f(x)` discharges
-  to `Result<T, E>`.
+  an `async … throws E` caller propagates, and a
+  `try { await f(x) } catch (e: E) { … }` block discharges to `Result<T, E>`.
 - **The channel is typed and visible.** `throws E` is part of the function
   type and the `.fli` row (a calling-convention fact, like the `async`
   bit). Nothing throws invisibly.
@@ -360,9 +360,9 @@ The rules — each mirrors `async` exactly:
   compose into colored code without ceremony.
 - **When to choose what:** `Result` + `?` when failure is *data* you pass
   around; `throws` when failure should *interrupt a pipeline* and be
-  reified once at the boundary. `try` converts one to the other;
-  `Except<T>` (= `Result<T, JsError>`) is simply what `try` yields at the
-  JS boundary.
+  reified once at the boundary. A `try { … } catch (e: E) { … }` block converts
+  one to the other; `Except<T>` (= `Result<T, JsError>`) is simply what such a
+  block yields at the JS boundary.
 
 ### 3.5 User monads → the dictionary path (honest cost)
 
@@ -406,10 +406,10 @@ There is no second error mechanism: a JS exception is just an `Err`.
 A fallible binding is declared with the SAME `throws` coloring as native
 functions (§3.4). The generated glue does not catch into `Result` — it
 **normalizes**: any raw JS failure becomes the typed channel (`FlintRaise`
-carrying a `JsError`), so colored callers propagate it and `try`/`try await`
-discharge it (the error component is always `JsError`; a foreign throw
-cannot be promised as a custom Flint error type — convert after `try` with
-`mapErr`):
+carrying a `JsError`), so colored callers propagate it and a
+`try { … } catch (e: E) { … }` block discharges it (the error component is
+always `JsError`; a foreign throw cannot be promised as a custom Flint error
+type — convert in the catch arm with `mapErr`):
 
 | Declared foreign signature | Generated glue | Foreign contract |
 | --- | --- | --- |
@@ -445,7 +445,7 @@ function jsonParse(s) {
   try { return JSON.parse(s); }
   catch (e) { normalizeRaise(e); }
 }
-// call sites:  colored caller -> direct;  otherwise  try jsonParse(s) : Except<Json>
+// call sites:  colored caller -> direct;  otherwise  try { Ok(jsonParse(s)) } catch (e: JsError) { Err(e) } : Except<Json>
 ```
 
 ```flint
@@ -577,7 +577,7 @@ const _r = await pending();            // await pending  →  await e()
 inside async code rejects the underlying Promise with the `FlintPanic` (JS
 async semantics). `?`/`Err` always resolve normally. An `async … throws E` function rejects
 with the TYPED channel (`FlintRaise(E)`) — propagated by colored callers,
-discharged by `try await` (§3.4, §4).
+discharged by a `try { await … } catch (e: E) { … }` block (§3.4, §4).
 
 **Bridging:** `Promise.run : Promise<Unit> -> Effect<Unit>` fires an Promise from
 an Effect context (event handlers, `main`) — fire-to-completion. It is typed
@@ -636,8 +636,8 @@ signature and the do block's/lambda's checked type — per-declaration, local.
 
 **No implicit error conversion.** The operand's error type must equal the
 target's error type **exactly** (after alias expansion). There is no `From`
-trait (§9) — convert explicitly with `.mapErr(f)`, and `Option`-in-`Result`
-with `.okOr(e)` (unchanged, intentional). This keeps `?` a pure local
+trait (§9) — convert explicitly with `mapErr(r, f)`, and `Option`-in-`Result`
+with `okOr(o, e)` (unchanged, intentional). This keeps `?` a pure local
 unification with zero instance lookups. `Except<T>` expands to
 `Result<T, JsError>` before these rules apply, so the Result contexts cover
 it.
@@ -663,8 +663,8 @@ other type; not in a do block over a USER monad (no generic MonadError machinery
 ```flint
 // C3: async-function style — (await e)?, structurally
 async function loadProfile(id: Int) -> Except<Profile> {
-  let user  = await fetchJson("/api/u/${intToString(id)}")?
-  let name  = user.field("name").asString().okOr(JsError("bad name"))?
+  let user  = await fetchJson(`/api/u/${intToString(id)}`)?
+  let name  = (user |> field("name") |> asString |> okOr(JsError("bad name")))?
   Ok(Profile { name })
 }
 ```
@@ -721,7 +721,7 @@ constructor program-wide, orphan rule as always.
 | Promise model | Aff: cold, fibers, cancellation, bracketing | cold futures, executor-polled | hot Promises | cold thunk over **native** Promises; run-position convention erases the thunk for statically-known async fns; no fibers yet |
 | Parallelism | parSequence / parTraverse | join! / FuturesUnordered | Promise.all | `Promise.all` / `Promise.both` (native Promise.all); `race` future work |
 | HKT | full higher kinds, superclasses, MPTCs+fundeps | none stable (GATs partial) | none | HKT-lite: ctor params on trait heads + hole impls; kinds declared, never inferred; decidable, one hash lookup |
-| Error conversion at `?` | n/a | implicit via `From` | n/a | exact-match only; explicit `.mapErr` (intentional — zero instance lookups) |
+| Error conversion at `?` | n/a | implicit via `From` | n/a | exact-match only; explicit `mapErr` (intentional — zero instance lookups) |
 | Effect stacking | monad transformers | concrete nesting (`Result` in `async function`) | ad hoc | concrete nesting (`Promise<Except<T>>`, `Effect<Result<T,E>>`) + the C1–C8 `?` rule |
 
 ---
@@ -738,7 +738,7 @@ constructor program-wide, orphan rule as always.
 - **`From`-based `?` conversion (Rust's implicit error widening).** Rejected.
   `From` is a two-parameter relation the single-head `(trait, ctor)`
   coherence key cannot express, and implicit conversion would make `?` an
-  instance lookup instead of a local unification. `.mapErr(f)` / `.okOr(e)`
+  instance lookup instead of a local unification. `mapErr(r, f)` / `okOr(o, e)`
   are the explicit spellings — the same explicitness precedent as
   Option-in-Result.
 - **Catching panics** (PureScript `catchException`, JS try/catch around app

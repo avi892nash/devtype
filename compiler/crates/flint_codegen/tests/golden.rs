@@ -286,6 +286,15 @@ fn write_support(dir: &Path) {
          export const fold = (xs, init, f) => xs.reduce((a, x) => f(a, x), init);\n",
     )
     .unwrap();
+    // Std.Unknown decoders (field / asInt / asString), used by decodeUser.
+    std::fs::write(
+        dir.join("std/unknown.js"),
+        "export const field = (u, name) => (u == null ? undefined : u[name]);\n\
+         export const asInt = (u) => (typeof u === \"number\" && Number.isInteger(u)) ? { tag: \"Some\", _0: u } : { tag: \"None\" };\n\
+         export const asString = (u) => (typeof u === \"string\") ? { tag: \"Some\", _0: u } : { tag: \"None\" };\n\
+         export const asNumber = (u) => (typeof u === \"number\") ? { tag: \"Some\", _0: u } : { tag: \"None\" };\n",
+    )
+    .unwrap();
     std::fs::write(
         dir.join("std/ref.js"),
         "export const Ref = {\n\

@@ -90,8 +90,6 @@ pub struct HirTables {
     pub do_kinds: HashMap<ExprId, DoKind>,
     /// The resolved propagation target of every `?` (`Try`) site.
     pub qmark_targets: HashMap<ExprId, QMarkTarget>,
-    /// The resolved discharge shape of every `try` (`TryExpr`) site.
-    pub try_shapes: HashMap<ExprId, TryShape>,
     /// The run-position/await metadata of every `await` (`Await`) site.
     pub awaits: HashMap<ExprId, AwaitInfo>,
     /// Decoded literal values.
@@ -140,19 +138,6 @@ pub enum QMarkTarget {
     /// lands in the enclosing catch, so it is legal even in an otherwise
     /// uncolored function).
     Throw,
-}
-
-/// How a `try` expression discharges the `throws` color it fences.
-///
-/// `docs/monads-and-effects.md` §3.4 / §4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TryShape {
-    /// `try e` on a synchronous `throws E` call — a try/catch fence yielding
-    /// `Result<T, E>`.
-    Sync,
-    /// `try await e` on an `async … throws E` call — the rejection is caught
-    /// into `Err`, yielding `Result<T, E>`.
-    Await,
 }
 
 /// Metadata about an `await` site for M7 codegen (`docs/monads-and-effects.md`
@@ -231,8 +216,6 @@ pub enum DeferKind {
     Try,
     /// The `!` unwrap-or-panic operator.
     Unwrap,
-    /// A `try e` exception-discharge expression.
-    TryExpr,
     /// An `await e` expression.
     Await,
     /// A `pure(e)` expression outside a `do` block.

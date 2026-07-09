@@ -472,8 +472,6 @@ pub enum ExprKind {
     },
     /// `pure(e)`.
     Pure(ExprId),
-    /// `try operand`.
-    TryExpr(ExprId),
     /// `try { .. } catch (e: T) { .. }` — the typed-exception handling block
     /// (grammar `TryCatchExpr`). Both blocks produce the same type (like
     /// `if`/`else`); the `catch` binds `binder: catch_ty` inside its block.

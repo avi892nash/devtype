@@ -24,6 +24,7 @@ derive impl Decode<AppConfig>       // decode : (Unknown) -> AppConfig throws De
 export enum ConfigError { BadJson(JsError), BadShape(DecodeError) }
 
 export function load(text: String) -> Result<AppConfig, ConfigError> {
-  let u   = (try parseJsonRaw(text)).mapErr(BadJson)?   // discharge JsError color
-  (try decode(u)).mapErr(BadShape)                      // ONE fence per color
+  // ONE try/catch fence per color; the catch re-tags the typed error as data.
+  let u = (try { Ok(parseJsonRaw(text)) } catch (e: JsError) { Err(BadJson(e)) })?
+  try { Ok(decode(u)) } catch (e: DecodeError) { Err(BadShape(e)) }
 }

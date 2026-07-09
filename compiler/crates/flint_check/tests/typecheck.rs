@@ -756,7 +756,10 @@ fn neg_generic_instantiation_mismatch() {
 
 #[test]
 fn neg_interpolation_non_string() {
-    let src = "module M\nexport function f() -> String = \"x ${42}\"\n";
+    // Interpolation lives only in backtick templates now (revision 2026-07-08);
+    // a non-`String` interpolation part is still a type error. (A plain `"…"`
+    // string treats `${…}` as inert text, so it would NOT be checked.)
+    let src = "module M\nexport function f() -> String = `x ${42}`\n";
     let ds = type_diags("Interp", src);
     assert!(has(&codes_of(&ds), "E-TYPE-MISMATCH"), "{ds:?}");
     assert_span(src, &ds, "E-TYPE-MISMATCH", "42");
@@ -782,28 +785,32 @@ fn neg_for_over_non_array() {
 
 #[test]
 fn neg_lambda_no_expected_type() {
-    let src = "module M\nexport function f() -> Int {\n  let g = |x| x\n  1\n}\n";
+    let src = "module M\nexport function f() -> Int {\n  let g = (x) => x\n  1\n}\n";
     assert!(has(&tc("Lam", src), "E-LAMBDA-INFER"));
 }
 
 #[test]
 fn neg_lambda_unannotated_param() {
-    let src = "module M\nexport function f() -> Int = (|x| x)(1)\n";
+    let src = "module M\nexport function f() -> Int = ((x) => x)(1)\n";
     assert!(has(&tc("Lam2", src), "E-LAMBDA-INFER"));
 }
 
-// ---- UFCS -----------------------------------------------------------------
+// ---- method-call (UFCS) removal (revision 2026-07-08) ---------------------
 
 #[test]
 fn neg_ufcs_no_candidate() {
+    // `.m(args)` on a scalar receiver is an unknown-field error (UFCS removed).
     let src = "module M\nexport function f(n: Int) -> Int = n.bogus()\n";
     assert!(has(&tc("UfcsNone", src), "E-UNKNOWN-FIELD"));
 }
 
 #[test]
-fn neg_ufcs_ambiguous() {
-    let src = "module M\ntrait A<T> {\n  function m(self: T) -> Int\n}\ntrait B<T> {\n  function m(self: T) -> Int\n}\nenum E { X }\nimpl A<E> {\n  function m(self: E) -> Int = 1\n}\nimpl B<E> {\n  function m(self: E) -> Int = 2\n}\nexport function f(e: E) -> Int = e.m()\n";
-    assert!(has(&tc("Ambig", src), "E-AMBIGUOUS-METHOD"));
+fn neg_ufcs_on_record_is_unknown_field() {
+    // A `.method()` call on a record whose shape is known — where the name is a
+    // free function, the old UFCS resolution — is now a plain unknown-field
+    // error (there is no ambiguity to report; UFCS resolution was removed).
+    let src = "module M\ntype R = { x: Int }\nexport function m(r: R) -> Int = r.x\nexport function f(r: R) -> Int = r.m()\n";
+    assert!(has(&tc("UfcsRec", src), "E-UNKNOWN-FIELD"));
 }
 
 // ---- match ----------------------------------------------------------------
@@ -1067,7 +1074,7 @@ fn showcase_pipe_checks_clean() {
     // The `|>` pipeline in examples/showcase flows through the real fixity path
     // (see `showcase_checks_clean`); this focused fixture confirms a pipe into a
     // multi-arg call is clean.
-    let src = "module M\nimport Std.Array (fold)\nexport function f(xs: Array<Int>) -> Int = xs |> fold(0, |acc, x| acc + x)\n";
+    let src = "module M\nimport Std.Array (fold)\nexport function f(xs: Array<Int>) -> Int = xs |> fold(0, (acc, x) => acc + x)\n";
     let codes = tc("Pipe", src);
     assert!(
         !has(&codes, "E-OP-UNKNOWN") && !has(&codes, "E-ARITY") && !has(&codes, "E-TYPE-MISMATCH"),
@@ -1368,13 +1375,19 @@ fn derive_without_eq_element_is_field_error() {
 // declaration order, scalar-codec reconciliation, empty-enum lock.
 // ---------------------------------------------------------------------------
 
+// NOTE (revision 2026-07-08): UFCS method-call syntax was removed, so the
+// conditional-instance check is no longer triggered by `x.encode()`. These
+// tests now drive the SAME `has_instance` / `auto_bounds` read-back through a
+// generic `T: Encode` bound discharged at a call site (`needsEncode(p)`) — the
+// other surface that resolves an instance for a concrete type.
+
 #[test]
 fn derived_encode_over_generic_is_conditional_on_args() {
-    // `derive impl Encode<Pair>` provides `.encode()` on every `Pair<_, _>`, but
-    // the instance is CONDITIONAL: a function-typed argument is not `Encode`, so
-    // `Pair<(Int) -> Int, Int>.encode()` must diagnose E-NO-INSTANCE (the row
-    // path — `auto_bounds` — is read back, not ignored as before the fix).
-    let src = "module EncGap\n\nimport Std.Json (Json)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nexport function encPair(p: Pair<(Int) -> Int, Int>) -> Json = p.encode()\n";
+    // `derive impl Encode<Pair>` provides an `Encode` instance for every
+    // `Pair<_, _>`, but the instance is CONDITIONAL: a function-typed argument is
+    // not `Encode`, so discharging `T: Encode` for `Pair<(Int) -> Int, Int>` must
+    // diagnose E-NO-INSTANCE (the row path — `auto_bounds` — is read back).
+    let src = "module EncGap\n\nimport Std.Json (Json, Encode)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nfunction needsEncode<T: Encode>(x: T) -> Int = 0\n\nexport function encPair(p: Pair<(Int) -> Int, Int>) -> Int = needsEncode(p)\n";
     let c = Checked::new("EncGap", src);
     assert!(has(&c.codes(), "E-NO-INSTANCE"), "got {:?}", c.codes());
     let msg = c.messages().join("\n");
@@ -1383,18 +1396,18 @@ fn derived_encode_over_generic_is_conditional_on_args() {
 
 #[test]
 fn derived_encode_over_concrete_bad_arg_is_conditional() {
-    // The review's second reproduction: `Wrap<Bad>.encode()` where `Bad` has a
-    // function field — the argument `Bad` has no `Encode`, so E-NO-INSTANCE.
-    let src = "module EncConc\n\nimport Std.Json (Json)\n\nexport type Bad = { export f: (Int) -> Int }\n\nexport type Wrap<A> = { export inner: A }\n\nderive impl Encode<Wrap>\n\nexport function encBad(w: Wrap<Bad>) -> Json = w.encode()\n";
+    // Second reproduction: `Wrap<Bad>` where `Bad` has a function field — the
+    // argument `Bad` has no `Encode`, so discharging `T: Encode` is E-NO-INSTANCE.
+    let src = "module EncConc\n\nimport Std.Json (Json, Encode)\n\nexport type Bad = { export f: (Int) -> Int }\n\nexport type Wrap<A> = { export inner: A }\n\nderive impl Encode<Wrap>\n\nfunction needsEncode<T: Encode>(x: T) -> Int = 0\n\nexport function encBad(w: Wrap<Bad>) -> Int = needsEncode(w)\n";
     let c = Checked::new("EncConc", src);
     assert!(has(&c.codes(), "E-NO-INSTANCE"), "got {:?}", c.codes());
 }
 
 #[test]
 fn derived_encode_over_good_args_stays_clean() {
-    // Control: `Pair<Int, String>.encode()` — both arguments are `Encode` — is
-    // clean, so the conditional check is not over-eager.
-    let src = "module EncOk\n\nimport Std.Json (Json)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nexport function encPair(p: Pair<Int, String>) -> Json = p.encode()\n";
+    // Control: `Pair<Int, String>` — both arguments are `Encode` — discharges
+    // `T: Encode` cleanly, so the conditional check is not over-eager.
+    let src = "module EncOk\n\nimport Std.Json (Json, Encode)\n\nexport type Pair<A, B> = { export first: A, export second: B }\n\nderive impl Encode<Pair>\n\nfunction needsEncode<T: Encode>(x: T) -> Int = 0\n\nexport function encPair(p: Pair<Int, String>) -> Int = needsEncode(p)\n";
     let c = Checked::new("EncOk", src);
     assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
 }
@@ -1517,11 +1530,11 @@ fn derived_ord_on_three_variant_enum_uses_declaration_order() {
 
 #[test]
 fn scalar_encode_is_reconciled_between_has_instance_and_derive() {
-    // Scalars are encodable primitives: `(3).encode()` resolves cleanly (the
-    // std scalar codec instances), matching the derive-time field check which
-    // already accepts scalar fields for Encode/Decode.
-    let src =
-        "module ScalarEnc\n\nimport Std.Json (Json)\n\nexport function e() -> Json = (3).encode()\n";
+    // Scalars are encodable primitives: discharging `T: Encode` for `Int`
+    // resolves cleanly (the std scalar codec instances), matching the
+    // derive-time field check which already accepts scalar fields for
+    // Encode/Decode. (UFCS `.encode()` was removed 2026-07-08.)
+    let src = "module ScalarEnc\n\nimport Std.Json (Json, Encode)\n\nfunction needsEncode<T: Encode>(x: T) -> Int = 0\n\nexport function e() -> Int = needsEncode(3)\n";
     let c = Checked::new("ScalarEnc", src);
     assert!(c.errors().is_empty(), "unexpected: {:?}", c.errors());
 }

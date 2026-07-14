@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-EXPORT-STAR",
+  "message": "companion `export * from` is rejected \u2014 the export set must be computable from the single file",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 0,
+    "end": 6
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "name each re-exported binding explicitly: `export { a, b } from \"./helper.js\"`"
+  ]
+}

@@ -1,0 +1,7 @@
+error[E-FFI-PARSE]: companion does not parse as an ES module — unbalanced brackets
+ --> input.ffi.js:1:25
+  |
+1 | export const f = (x) => { return x;
+  |                         ^
+  |
+  = help: companions are plain ESM; check for a missing `}`, `)`, or `]`

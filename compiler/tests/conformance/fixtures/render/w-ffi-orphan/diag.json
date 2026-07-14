@@ -1,0 +1,16 @@
+{
+  "code": "W-FFI-ORPHAN",
+  "message": "companion `Stale.ffi.js` exists but `App.Stale` declares no `foreign` value members",
+  "source": "input.flint",
+  "primary": {
+    "start": 7,
+    "end": 16
+  },
+  "labels": [],
+  "notes": [
+    "the file is ignored and NOT bundled \u2014 stale glue never silently ships"
+  ],
+  "helps": [
+    "delete the companion, or add the `foreign` declarations it backs"
+  ]
+}

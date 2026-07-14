@@ -1,0 +1,3 @@
+module App.Rec
+
+export foreign function widen(p: { x: Number | r }) -> Number

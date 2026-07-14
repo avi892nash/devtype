@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-PARSE",
+  "message": "companion does not parse as an ES module \u2014 unbalanced brackets",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 24,
+    "end": 25
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "companions are plain ESM; check for a missing `}`, `)`, or `]`"
+  ]
+}

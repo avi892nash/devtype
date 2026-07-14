@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-EXCEPT-SHAPE",
+  "message": "a foreign `throws` fixes its error component to `JsError`",
+  "source": "input.flint",
+  "primary": {
+    "start": 121,
+    "end": 130
+  },
+  "labels": [],
+  "notes": [
+    "the generated firewall only ever produces `JsError`, so a custom error type cannot be honored"
+  ],
+  "helps": [
+    "declare `throws JsError` and convert in the catch arm with `mapErr` (there is no `From` trait)"
+  ]
+}

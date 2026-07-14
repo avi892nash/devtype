@@ -26,6 +26,7 @@ pub mod api;
 mod body;
 pub mod check;
 pub mod config;
+pub mod foreign;
 pub mod graph;
 pub mod hir;
 pub mod prelude;
@@ -37,6 +38,7 @@ pub use check::{
     TypeInfo,
 };
 pub use config::{Config, ConfigError, ConfigWarning};
+pub use foreign::verify_foreign;
 pub use graph::{Module, ModuleGraph, ModuleId};
 pub use hir::{
     AwaitInfo, DeferKind, DeferredSite, DictReq, DoKind, HirTables, LitVal, QMarkTarget,

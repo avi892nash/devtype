@@ -44,7 +44,7 @@
   },
   "aliases": {
     "App": "./examples/app",
-    "Std": "./std"
+    "Std": "./compiler/std"
   },
   "conditions": [
     "browser",

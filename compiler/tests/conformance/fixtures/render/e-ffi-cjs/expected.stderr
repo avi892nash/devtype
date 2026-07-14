@@ -1,0 +1,7 @@
+error[E-FFI-CJS]: `require(...)` — companions are ES modules, not CommonJS
+ --> input.ffi.js:1:12
+  |
+1 | const fs = require("node:fs");
+  |            ^^^^^^^
+  |
+  = help: import the CJS package with an ESM `import` statement and let the host interop rules apply

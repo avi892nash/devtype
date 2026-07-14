@@ -1,0 +1,3 @@
+module App.Stale
+
+export function greet() -> String = "hi"

@@ -1,0 +1,5 @@
+module App.Net
+
+export type HttpError = { status: Int }
+
+export foreign async function fetch(u: String) -> String throws HttpError

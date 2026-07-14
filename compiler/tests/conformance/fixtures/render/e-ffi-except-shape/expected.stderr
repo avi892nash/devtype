@@ -1,0 +1,8 @@
+error[E-FFI-EXCEPT-SHAPE]: a foreign `throws` fixes its error component to `JsError`
+ --> input.flint:5:65
+  |
+5 | export foreign async function fetch(u: String) -> String throws HttpError
+  |                                                                 ^^^^^^^^^
+  |
+  = note: the generated firewall only ever produces `JsError`, so a custom error type cannot be honored
+  = help: declare `throws JsError` and convert in the catch arm with `mapErr` (there is no `From` trait)

@@ -1,0 +1,7 @@
+error[E-FFI-REEXPORT-BARE]: re-export from the bare specifier `react` is rejected — pass it through a named shim you wrote
+ --> input.ffi.js:1:26
+  |
+1 | export { useState } from "react";
+  |                          ^^^^^^^
+  |
+  = help: import the binding inside the companion and `export const` a shim, so the surface you trust is code you own

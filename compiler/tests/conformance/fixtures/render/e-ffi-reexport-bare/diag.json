@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-REEXPORT-BARE",
+  "message": "re-export from the bare specifier `react` is rejected \u2014 pass it through a named shim you wrote",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 25,
+    "end": 32
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "import the binding inside the companion and `export const` a shim, so the surface you trust is code you own"
+  ]
+}

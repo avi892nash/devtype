@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-TOPLEVEL",
+  "message": "top-level call \u2014 executes on import, defeating the tree-shaking theorem",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 27,
+    "end": 28
+  },
+  "labels": [],
+  "notes": [
+    "allowed at top level: import; export; (async) function declarations; `const` with a pure initializer (literal / array / object / arrow / function expression; imported names only as bare aliases); class declarations without computed names, static blocks, decorators, or an `extends` expression"
+  ],
+  "helps": [
+    "expose it as an Effect and sequence it from `main`"
+  ]
+}

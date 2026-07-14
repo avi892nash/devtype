@@ -1,0 +1,3 @@
+module App.Coerce
+
+export foreign function reinterpret<T>(raw: String) -> T

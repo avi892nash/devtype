@@ -156,6 +156,7 @@ name = "flint_check"
 version = "0.0.0"
 dependencies = [
  "flint_base",
+ "flint_ffi",
  "flint_syntax",
  "flint_types",
  "insta",
@@ -186,6 +187,7 @@ dependencies = [
 name = "flint_ffi"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "flint_base",
 ]
 

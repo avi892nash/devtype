@@ -1,0 +1,7 @@
+warning[W-FFI-GENERIC-RETURN]: a bare type-variable return is the structural null-leak dev assertions cannot see
+ --> input.flint:3:32
+  |
+3 | export foreign function get<K, V>(m: Map<K, V>, k: K) -> V
+  |                                ^
+  |
+  = help: return `Option<t>` and use the container's own presence test (`m.has(k) ? Some(m.get(k)) : None`)

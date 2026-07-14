@@ -1,0 +1,14 @@
+{
+  "code": "W-FFI-REL-DYNIMPORT",
+  "message": "relative dynamic `import()` inside a companion body cannot be rebased once concatenated into a chunk",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 35,
+    "end": 41
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "import the helper statically at the top level instead"
+  ]
+}

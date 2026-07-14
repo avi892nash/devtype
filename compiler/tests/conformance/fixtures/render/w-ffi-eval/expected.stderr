@@ -1,0 +1,8 @@
+warning[W-FFI-EVAL]: `eval`/`Function`/`with` disables member-level tree-shaking for this companion
+ --> input.ffi.js:1:28
+  |
+1 | export const call = (n) => eval(n + "()");
+  |                            ^^^^
+  |
+  = note: a live export could reach a syntactically-unreferenced sibling dynamically, which a local reference graph cannot see
+  = help: the file ships whole (import-level shaking of the module's other declarations is unaffected)

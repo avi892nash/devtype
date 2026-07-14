@@ -1,0 +1,7 @@
+error[E-FFI-TLA]: top-level `await` in a companion makes the whole chunk async and breaks loader-dedup soundness
+ --> input.ffi.js:1:13
+  |
+1 | const cfg = await loadConfig();
+  |             ^^^^^
+  |
+  = note: top-level await is not covered by the `ffi.allowUnsafeTopLevel` opt-out — Flint modules cannot have it, and companions cannot either

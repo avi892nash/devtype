@@ -232,7 +232,15 @@ declared foreign *value* names, X = companion export names:
 `export function f(...)` declarations and `export const f = <arrow or function
 expression>` initializers (the dominant companion style). Any other initializer
 (`export const f = pipe(g, h)`) records arity as the stable fingerprint token
-`"unknown"` and suppresses `W-FFI-ARITY`.
+`"unknown"` and suppresses `W-FFI-ARITY`. A destructured parameter (`f({a, b})`)
+counts as **one** positional slot (matching `Function.length` semantics); a
+trailing comma does not inflate the count.
+
+**No async-mismatch diagnostic.** The scanner records whether an export is
+syntactically `async`, but a declared-`async` foreign backed by a non-`async`
+export (or vice versa) draws no static code: any expression can produce a
+`Promise`, so the syntax is not evidence either way. The Promise/return
+contract is enforced at runtime by the §7 dev-mode boundary assertions.
 
 Binding is strictly **1:1 by name** — there is no `= "jsName"` alias. You own
 the file: rename it there. Name identity is what keeps
@@ -240,6 +248,32 @@ verification a pure set comparison and drift mechanically detectable.
 `foreign type` members require no export. A `default` export is never consumed.
 Duplicate names are the ordinary redeclaration error (foreign members live in the
 module's single namespace).
+
+**Two refinements to the extra-export set (`X \ D`).** (1) An export whose name
+matches a declared `foreign type` is **not** extra — a `foreign type T` may be
+backed by a same-named companion class (its runtime representation), e.g.
+`Std.Prim`'s `FlintPanic`/`FlintRaise` classes back the `foreign type`s of the
+same name. (2) The `Std.Prim` **kernel companion** carries a fixed
+**infrastructure allowlist** — the exports imported by generated glue and the
+`--dev` firewalls, never declared `foreign` and never called from Flint:
+`JsError`, `FlintTrustError`, `reifyJsError`, `toJsError`, `$ffi`, `$num`,
+`$str`, `$recordOf`, `safeShow`, `panic`. These are exempt from `W-FFI-EXTRA` so
+the kernel scans clean without weakening `ffi.extraExports` for user code (the
+allowlist is scoped to `Std.Prim` alone). This is the sanctioned use of the
+"explicit allow for kernel-infrastructure names" that `extraExports` anticipates;
+ordinary modules still get the configured severity.
+
+**Signature guardrails are for user glue.** The §2 type-level rulings
+(`E-FFI-BOUND`, `E-FFI-ROW`, `E-FFI-EXCEPT-SHAPE`, `W-FFI-GENERIC-RETURN`,
+`W-FFI-PHANTOM`) enforce the representation discipline on **hand-written user
+foreign signatures**. The `Std.*` kernel is the trusted, dogfooded foundation
+whose irreducible primitives intentionally bend them — `Std.Unsafe.coerce` IS
+the blessed phantom (it carries the `W-FFI-PHANTOM` suppression, §4),
+`Std.Exception.throw : <E, A>(e: E) -> A throws E` is the divergent `-> A`
+channel, `Std.Array.fold`/`Std.Effect.run` return a bare accumulator/result by
+nature, and `Std.Derive`/`Std.Prim` are compiler-generated derive/kernel glue —
+so the signature lints are skipped for `Std.*` modules (their companions still
+run the full set comparison and top-level lints).
 
 ```
 $ flint check
@@ -334,7 +368,10 @@ Global identifiers (`window`, `globalThis`, `process`, `navigator`, …) are
 
 **Banned (each named in its diagnostic):** any expression statement (calls,
 IIFEs, assignments, tagged templates), `new`, control-flow statements, top-level
-dynamic `import()`, and **top-level `let`/`var`** — module-mutable *bindings* are
+dynamic `import()`, **top-level destructuring** (`const { a } = expr` /
+`export const [c] = arr` — it runs property gets / iteration at load, and an
+exported form would make the export set non-enumerable; bind and export each
+name explicitly), and **top-level `let`/`var`** — module-mutable *bindings* are
 the hidden-state footgun. The sanctioned mutable-state pattern is a
 load-time-pure `const` object whose *properties* are mutated only inside exported
 `Effect` thunks / `Promise` work (mutation at **call** time is the trust contract's

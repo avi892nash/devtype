@@ -1,0 +1,7 @@
+error[E-FFI-EXPORT-STAR]: companion `export * from` is rejected — the export set must be computable from the single file
+ --> input.ffi.js:1:1
+  |
+1 | export * from "./helpers.js";
+  | ^^^^^^
+  |
+  = help: name each re-exported binding explicitly: `export { a, b } from "./helper.js"`

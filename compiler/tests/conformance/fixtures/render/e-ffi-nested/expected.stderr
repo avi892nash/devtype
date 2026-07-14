@@ -1,0 +1,8 @@
+error[E-FFI-NESTED]: `foreign` member `now` is not allowed in a nested `module` block
+ --> input.flint:4:27
+  |
+4 |   export foreign function now() -> Int
+  |                           ^^^
+  |
+  = note: a companion pairs 1:1 with a FILE module; nested blocks have no companion file
+  = help: move the foreign declaration to a file-level module

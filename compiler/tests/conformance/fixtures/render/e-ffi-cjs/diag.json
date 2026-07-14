@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-CJS",
+  "message": "`require(...)` \u2014 companions are ES modules, not CommonJS",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 11,
+    "end": 18
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "import the CJS package with an ESM `import` statement and let the host interop rules apply"
+  ]
+}

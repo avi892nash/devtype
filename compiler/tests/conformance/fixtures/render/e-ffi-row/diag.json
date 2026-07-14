@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-ROW",
+  "message": "a row-tail record `{ ... | r }` has no stable JS representation in a foreign signature",
+  "source": "input.flint",
+  "primary": {
+    "start": 49,
+    "end": 66
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "wrap the foreign in a native function that carries the row-polymorphic signature"
+  ]
+}

@@ -9,7 +9,14 @@
 // (`./prim.ffi.js`, the same mirror convention as `./console.js`), so a
 // companion-to-companion import targets the DEPLOYED name, not the on-disk
 // source casing (`Prim.ffi.js`); otherwise it breaks on a case-sensitive FS.
-import { FlintRaise } from "./prim.ffi.js";
+//
+// A `FlintRaise` carries a `JsError` payload (never a bare object): the error
+// component of every FFI fallibility shape is fixed to `JsError`
+// (docs/foreign-functions.md §6 `E-FFI-EXCEPT-SHAPE`), so a derived-decode
+// failure discharged in a Flint `try { ... } catch (e: JsError) { ... }` block
+// sees a proper `JsError` (with a `.message`), exactly like `normalizeRaise`
+// produces for a raw JS throw.
+import { FlintRaise, JsError } from "./prim.ffi.js";
 
 export const cmpField = (a, b) => {
   if (a < b) return { tag: "Less" };
@@ -39,18 +46,18 @@ export const encodeField = (value) => value;
 
 export const decodeField = (u, name) => {
   if (u == null || typeof u !== "object" || !(name in u)) {
-    throw new FlintRaise({ message: "missing field: " + name });
+    throw new FlintRaise(new JsError("missing field: " + name));
   }
   return u[name];
 };
 
 export const decodeTag = (u) => {
   if (u == null || typeof u !== "object" || typeof u.tag !== "string") {
-    throw new FlintRaise({ message: "missing variant tag" });
+    throw new FlintRaise(new JsError("missing variant tag"));
   }
   return u.tag;
 };
 
 export const failDecode = (message) => {
-  throw new FlintRaise({ message });
+  throw new FlintRaise(new JsError(message));
 };

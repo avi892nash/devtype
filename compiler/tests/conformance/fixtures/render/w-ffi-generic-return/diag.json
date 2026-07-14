@@ -1,0 +1,14 @@
+{
+  "code": "W-FFI-GENERIC-RETURN",
+  "message": "a bare type-variable return is the structural null-leak dev assertions cannot see",
+  "source": "input.flint",
+  "primary": {
+    "start": 49,
+    "end": 50
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "return `Option<t>` and use the container's own presence test (`m.has(k) ? Some(m.get(k)) : None`)"
+  ]
+}

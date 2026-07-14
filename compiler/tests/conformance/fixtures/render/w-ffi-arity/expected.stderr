@@ -1,0 +1,8 @@
+warning[W-FFI-ARITY]: companion export `distanceMeters` declares 3 parameters, but the foreign signature declares 2
+ --> input.ffi.js:1:14
+  |
+1 | export const distanceMeters = (a, b, scale) => a;
+  |              ^^^^^^^^^^^^^^
+  |
+  = note: best-effort: suppressed under rest/default params; fewer JS params is legal arg-ignoring
+  = help: align the JS parameter list with the Flint arity

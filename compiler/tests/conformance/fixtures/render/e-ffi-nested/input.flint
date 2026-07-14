@@ -1,0 +1,5 @@
+module App
+
+module Clock {
+  export foreign function now() -> Int
+}

@@ -1,0 +1,16 @@
+{
+  "code": "W-FFI-ARITY",
+  "message": "companion export `distanceMeters` declares 3 parameters, but the foreign signature declares 2",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 13,
+    "end": 27
+  },
+  "labels": [],
+  "notes": [
+    "best-effort: suppressed under rest/default params; fewer JS params is legal arg-ignoring"
+  ],
+  "helps": [
+    "align the JS parameter list with the Flint arity"
+  ]
+}

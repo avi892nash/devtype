@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-OPTOUT",
+  "message": "the top-level opt-out requires BOTH the first-line pragma AND a flint.json `ffi.allowUnsafeTopLevel` entry",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 0,
+    "end": 39
+  },
+  "labels": [],
+  "notes": [
+    "the pragma is present but the module is not listed in `ffi.allowUnsafeTopLevel`"
+  ],
+  "helps": []
+}

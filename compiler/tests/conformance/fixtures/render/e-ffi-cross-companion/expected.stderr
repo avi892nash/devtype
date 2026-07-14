@@ -1,0 +1,7 @@
+error[E-FFI-CROSS-COMPANION]: a companion may not import another module's companion `./Other.ffi.js`
+ --> input.ffi.js:1:24
+  |
+1 | import { helper } from "./Other.ffi.js";
+  |                        ^^^^^^^^^^^^^^^^
+  |
+  = help: share code via a plain relative helper `.js` file instead

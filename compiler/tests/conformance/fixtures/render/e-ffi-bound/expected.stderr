@@ -1,0 +1,8 @@
+error[E-FFI-BOUND]: foreign generic `T` may not carry the trait bound `Eq`
+ --> input.flint:3:32
+  |
+3 | export foreign function member<T: Eq>(xs: Array<T>, x: T) -> Bool
+  |                                ^^^^^
+  |
+  = note: bounds would leak the dictionary-passing ABI into hand-written JS, blocking monomorphization
+  = help: take the operations as explicit function parameters, or wrap the foreign in a native function that has the bound

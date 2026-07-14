@@ -1,0 +1,8 @@
+warning[W-FFI-ORPHAN]: companion `Stale.ffi.js` exists but `App.Stale` declares no `foreign` value members
+ --> input.flint:1:8
+  |
+1 | module App.Stale
+  |        ^^^^^^^^^
+  |
+  = note: the file is ignored and NOT bundled — stale glue never silently ships
+  = help: delete the companion, or add the `foreign` declarations it backs

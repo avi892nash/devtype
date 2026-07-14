@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-NESTED",
+  "message": "`foreign` member `now` is not allowed in a nested `module` block",
+  "source": "input.flint",
+  "primary": {
+    "start": 53,
+    "end": 56
+  },
+  "labels": [],
+  "notes": [
+    "a companion pairs 1:1 with a FILE module; nested blocks have no companion file"
+  ],
+  "helps": [
+    "move the foreign declaration to a file-level module"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-BOUND",
+  "message": "foreign generic `T` may not carry the trait bound `Eq`",
+  "source": "input.flint",
+  "primary": {
+    "start": 48,
+    "end": 53
+  },
+  "labels": [],
+  "notes": [
+    "bounds would leak the dictionary-passing ABI into hand-written JS, blocking monomorphization"
+  ],
+  "helps": [
+    "take the operations as explicit function parameters, or wrap the foreign in a native function that has the bound"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "code": "W-FFI-EVAL",
+  "message": "`eval`/`Function`/`with` disables member-level tree-shaking for this companion",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 27,
+    "end": 31
+  },
+  "labels": [],
+  "notes": [
+    "a live export could reach a syntactically-unreferenced sibling dynamically, which a local reference graph cannot see"
+  ],
+  "helps": [
+    "the file ships whole (import-level shaking of the module's other declarations is unaffected)"
+  ]
+}

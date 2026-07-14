@@ -1,0 +1,7 @@
+error[E-FFI-DEFAULT]: companion `export default` is rejected — foreign members are named and a `.fli` needs stable names
+ --> input.ffi.js:1:1
+  |
+1 | export default function parse(s) { return JSON.parse(s); }
+  | ^^^^^^
+  |
+  = help: consume an npm default inside the companion (`import pkg from "pkg"`) and re-export a named shim

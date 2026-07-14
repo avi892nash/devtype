@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-DEFAULT",
+  "message": "companion `export default` is rejected \u2014 foreign members are named and a `.fli` needs stable names",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 0,
+    "end": 6
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "consume an npm default inside the companion (`import pkg from \"pkg\"`) and re-export a named shim"
+  ]
+}

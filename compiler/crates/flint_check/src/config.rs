@@ -38,12 +38,96 @@ pub struct Config {
     pub sealed: Vec<ModulePathStr>,
     /// `splitting` — parsed but unused until M9.
     pub splitting: Option<Value>,
-    /// `ffi` — parsed but unused until M8.
+    /// `ffi` — the raw JSON block (kept for forward-compat tooling).
     pub ffi: Option<Value>,
+    /// `ffi` — the typed, validated view consumed by M8 companion
+    /// verification.
+    pub ffi_config: FfiConfig,
     /// `assets` — parsed but unused (M8+).
     pub assets: Vec<Value>,
     /// `externals` — parsed but unused (M8).
     pub externals: Vec<Value>,
+}
+
+/// Parse and validate the `ffi` block into a typed [`FfiConfig`]. Unknown or
+/// malformed sub-keys degrade to defaults with a warning (config parsing is
+/// permissive per the M3 spec).
+fn parse_ffi_config(raw: Option<&Value>, warnings: &mut Vec<ConfigWarning>) -> FfiConfig {
+    let mut cfg = FfiConfig::default();
+    let Some(obj) = raw.and_then(|v| v.as_object()) else {
+        return cfg;
+    };
+    if let Some(v) = obj.get("devAssertions") {
+        match v.as_bool() {
+            Some(b) => cfg.dev_assertions = b,
+            None => warnings.push(ConfigWarning {
+                message: "ffi.devAssertions must be a boolean; using default (true)".to_string(),
+            }),
+        }
+    }
+    if let Some(v) = obj.get("extraExports") {
+        match v.as_str() {
+            Some("warn") => cfg.extra_exports = ExtraExportsMode::Warn,
+            Some("error") => cfg.extra_exports = ExtraExportsMode::Error,
+            Some("allow") => cfg.extra_exports = ExtraExportsMode::Allow,
+            other => warnings.push(ConfigWarning {
+                message: format!(
+                    "ffi.extraExports must be \"warn\"|\"error\"|\"allow\" (got {other:?}); using \"warn\""
+                ),
+            }),
+        }
+    }
+    if let Some(v) = obj.get("allowUnsafeTopLevel") {
+        match v.as_array() {
+            Some(arr) => {
+                cfg.allow_unsafe_top_level = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+            }
+            None => warnings.push(ConfigWarning {
+                message: "ffi.allowUnsafeTopLevel must be an array of module paths".to_string(),
+            }),
+        }
+    }
+    cfg
+}
+
+/// The typed `flint.json` `ffi` block (`docs/foreign-functions.md` §8).
+#[derive(Debug, Clone)]
+pub struct FfiConfig {
+    /// `devAssertions` — emit the §7 boundary wrappers (emit key only).
+    pub dev_assertions: bool,
+    /// `extraExports` — severity of `W-FFI-EXTRA`.
+    pub extra_exports: ExtraExportsMode,
+    /// `allowUnsafeTopLevel` — module paths whose companions may run top-level
+    /// effects (must ALSO carry the in-file pragma).
+    pub allow_unsafe_top_level: Vec<ModulePathStr>,
+}
+
+impl Default for FfiConfig {
+    fn default() -> Self {
+        FfiConfig {
+            dev_assertions: true,
+            extra_exports: ExtraExportsMode::Warn,
+            allow_unsafe_top_level: Vec::new(),
+        }
+    }
+}
+
+impl FfiConfig {
+    /// Whether `module_path` is listed in `allowUnsafeTopLevel`.
+    pub fn allows_unsafe_top_level(&self, module_path: &str) -> bool {
+        self.allow_unsafe_top_level.iter().any(|m| m == module_path)
+    }
+}
+
+/// The severity of `W-FFI-EXTRA` (`ffi.extraExports`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraExportsMode {
+    Warn,
+    Error,
+    Allow,
 }
 
 /// One `entries` item: the root module and its optional environment.
@@ -186,6 +270,9 @@ impl Config {
             .cloned()
             .unwrap_or_default();
 
+        let ffi_raw = obj.get("ffi").cloned();
+        let ffi_config = parse_ffi_config(ffi_raw.as_ref(), &mut warnings);
+
         Ok((
             Config {
                 project_root,
@@ -194,7 +281,8 @@ impl Config {
                 aliases,
                 sealed,
                 splitting: obj.get("splitting").cloned(),
-                ffi: obj.get("ffi").cloned(),
+                ffi: ffi_raw,
+                ffi_config,
                 assets,
                 externals,
             },

@@ -8,6 +8,7 @@ license.workspace = true
 flint_base = { workspace = true }
 flint_syntax = { workspace = true }
 flint_types = { workspace = true }
+flint_ffi = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

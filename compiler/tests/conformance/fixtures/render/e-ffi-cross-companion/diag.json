@@ -1,0 +1,14 @@
+{
+  "code": "E-FFI-CROSS-COMPANION",
+  "message": "a companion may not import another module's companion `./Other.ffi.js`",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 23,
+    "end": 39
+  },
+  "labels": [],
+  "notes": [],
+  "helps": [
+    "share code via a plain relative helper `.js` file instead"
+  ]
+}

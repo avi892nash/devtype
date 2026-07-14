@@ -1,0 +1,7 @@
+warning[W-FFI-REL-DYNIMPORT]: relative dynamic `import()` inside a companion body cannot be rebased once concatenated into a chunk
+ --> input.ffi.js:1:36
+  |
+1 | export const load = () => { return import("./chunk.js"); };
+  |                                    ^^^^^^
+  |
+  = help: import the helper statically at the top level instead

@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 flint_base = { workspace = true }
+blake3 = { workspace = true }

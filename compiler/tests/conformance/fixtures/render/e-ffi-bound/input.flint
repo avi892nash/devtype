@@ -1,0 +1,3 @@
+module App.Coll
+
+export foreign function member<T: Eq>(xs: Array<T>, x: T) -> Bool

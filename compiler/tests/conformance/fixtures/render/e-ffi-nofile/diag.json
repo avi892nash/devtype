@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-NOFILE",
+  "message": "`App.Clock` declares `foreign` members but has no companion file `Clock.ffi.js`",
+  "source": "input.flint",
+  "primary": {
+    "start": 42,
+    "end": 45
+  },
+  "labels": [],
+  "notes": [
+    "a module with `foreign` value members needs a sibling `.ffi.js` companion"
+  ],
+  "helps": [
+    "create `Clock.ffi.js` next to the module"
+  ]
+}

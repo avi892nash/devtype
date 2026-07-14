@@ -328,14 +328,43 @@ fn try_on_throwing_call_ok() {
 #[test]
 fn trycatch_on_pure_call_is_pure() {
     // A try block whose only call is a PROVABLY non-throwing (resolved) call has
-    // nothing to catch: `E-TRY-PURE`. (An UNRESOLVED possibly-throwing callee —
-    // foreign/derived/trait-method — stays permissive; see typecheck of Config.)
+    // nothing to catch: `E-TRY-PURE`. A declared `foreign function` resolves to
+    // a real signature with a trustworthy `throws`-color (verified against its
+    // companion in M8), so it discharges/fires exactly like a native call — see
+    // `trycatch_on_pure_foreign_call_is_pure` below. Only a GENUINELY unknown
+    // callee type (`Ty::Var`/`Ty::Error` — an unknown record-field call) stays
+    // permissive.
     let src = "module M\n\
         export function pure1() -> Int = 0\n\
         export function caller() -> Int {\n\
         \x20 try { pure1() } catch (e: String) { 0 }\n\
         }\n";
     assert!(has(&codes("trypure", src), "E-TRY-PURE"));
+}
+
+#[test]
+fn trycatch_on_pure_foreign_call_is_pure() {
+    // M8 permissiveness closure: a `foreign function` with NO `throws` color is
+    // trusted-pure now that its companion is verified, so a try/catch over it
+    // is `E-TRY-PURE` — no foreign-specific suppression.
+    let src = "module M\n\
+        export foreign function pureF() -> Int\n\
+        export function caller() -> Int {\n\
+        \x20 try { pureF() } catch (e: String) { 0 }\n\
+        }\n";
+    assert!(has(&codes("try_foreign_pure", src), "E-TRY-PURE"));
+}
+
+#[test]
+fn trycatch_on_throwing_foreign_call_discharges() {
+    // The dual: a colored `foreign function ... throws JsError` discharges
+    // against a matching catch frame — no `E-TRY-PURE`, no `E-THROWS-CTX`.
+    let src = "module M\n\
+        export foreign function parseF(s: String) -> Int throws JsError\n\
+        export function caller(s: String) -> Result<Int, JsError> {\n\
+        \x20 try { Ok(parseF(s)) } catch (e: JsError) { Err(e) }\n\
+        }\n";
+    assert_clean("try_foreign_throws", src);
 }
 
 #[test]

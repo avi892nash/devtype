@@ -1,0 +1,8 @@
+error[E-FFI-TOPLEVEL]: destructured `export const` cannot back foreign members — export named bindings
+ --> input.ffi.js:1:14
+  |
+1 | export const { get, set } = makeStore();
+  |              ^
+  |
+  = note: allowed at top level: import; export; (async) function declarations; `const` with a pure initializer (literal / array / object / arrow / function expression; imported names only as bare aliases); class declarations without computed names, static blocks, decorators, or an `extends` expression
+  = help: bind each name explicitly: `const a = ...;` (and `export` the ones the module declares `foreign`)

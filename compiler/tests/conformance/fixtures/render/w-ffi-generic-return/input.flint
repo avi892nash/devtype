@@ -1,0 +1,3 @@
+module App.Store
+
+export foreign function get<K, V>(m: Map<K, V>, k: K) -> V

@@ -1,0 +1,8 @@
+error[E-FFI-NOFILE]: `App.Clock` declares `foreign` members but has no companion file `Clock.ffi.js`
+ --> input.flint:3:25
+  |
+3 | export foreign function now() -> Int
+  |                         ^^^
+  |
+  = note: a module with `foreign` value members needs a sibling `.ffi.js` companion
+  = help: create `Clock.ffi.js` next to the module

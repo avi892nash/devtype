@@ -351,17 +351,10 @@ TupleType     = "(" Type "," Type ( "," Type )* ")" ;
 (* return `Effect` — so pure functions stay pure (PureScript model).   *)
 Block         = "{" Statement* Expr? "}" ;   (* trailing Expr = block value *)
 Statement     = LetStmt
-              | ForStmt
               | ReturnStmt
               | ExprStmt ;
 
 LetStmt       = "let" Pattern ( ":" Type )? "=" Expr Newline+ ;   (* immutable binding *)
-(* `for` is effect-only iteration sugar: the body and the whole `for`  *)
-(* have type Effect<Unit>; it desugars to                               *)
-(* `forEach(Expr, (Pattern) => Block)`.                                 *)
-(* It CANNOT mutate a binding (there is nothing to mutate); it only     *)
-(* sequences effects, so it type-checks only in an effectful context.  *)
-ForStmt       = "for" Pattern "in" Expr Block ;
 ReturnStmt    = "return" Expr? Newline+ ;
 ExprStmt      = Expr Newline+ ;
 
@@ -429,6 +422,7 @@ PrimaryExpr   = Literal
               | ArrayExpr
               | IfExpr
               | MatchExpr
+              | ForExpr
               | DoExpr
               | PureExpr
               | TryCatchExpr
@@ -452,6 +446,19 @@ IfExpr        = "if" Expr Block ( "else" ( IfExpr | Block ) )? ;
 MatchExpr     = "match" Expr "{" MatchArm+ "}" ;
 MatchArm      = Pattern ( "if" Expr )? "=>" ( Expr | Block ) ","? ;
 
+(* `for` is a PURE COMPREHENSION (revision 2026-07-09, replacing the   *)
+(* old effect-only for-statement): for body `Block : B`, the whole     *)
+(* expression is `Array<B>` — sugar for `map(Expr, (Pattern) => Block)`.*)
+(* It executes NOTHING: iterating over effects merely collects them —  *)
+(* `for x in xs { println(x) } : Array<Effect<Unit>>` — and sequencing *)
+(* is explicit, ordinary library code (`|> sequenceAll : Effect<Unit>`,*)
+(* PureScript's sequence_; or use `forEach` directly for the fused     *)
+(* form). Legal anywhere an expression is; no do-block special case.   *)
+(* Emitted JS mirrors the source: `xs.map((x) => …)`. The header       *)
+(* expression follows the same no-record-construction rule as          *)
+(* if/match (a following `{` opens the Block).                         *)
+ForExpr       = "for" Pattern "in" Expr Block ;
+
 (* General monadic do-notation over any Monad instance. `<-` is bind, *)
 (* the trailing Expr is the result (`pure(...)` or a value of the     *)
 (* monad). For the compiler-known monads (Option, Result, Effect,     *)
@@ -462,10 +469,9 @@ MatchArm      = Pattern ( "if" Expr )? "=>" ( Expr | Block ) ","? ;
 DoExpr      = "do" "{" DoStmt* Expr "}" ;
 DoStmt      = "let" Pattern "<-" Expr Newline+     (* monadic bind  *)
               | "let" Pattern "=" Expr Newline+      (* pure let      *)
-              | ForStmt                              (* Effect do blocks only *)
               | Expr Newline+ ;
-(* A spine ForStmt types as Effect<Unit> and is legal only in a do    *)
-(* block over Effect (checker). One-token (`for`) dispatch, LL(1).    *)
+(* (The former do-spine ForStmt special case is gone — `for` is a     *)
+(* pure expression now and appears in a do block like any Expr.)      *)
 
 PureExpr      = "pure" "(" Expr ")" ;   (* the enclosing do block's Monad
                                            `pure` (or the expected type's

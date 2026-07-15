@@ -34,11 +34,11 @@ pub mod resolve;
 
 pub use api::{analyze, Analysis};
 pub use check::{
-    check_types, FnSig, GenericInfo, InstanceRow, InstanceTable, SigTable, Signature, TraitSig,
-    TypeInfo,
+    check_types, check_types_with_skip, FnSig, GenericInfo, InstanceRow, InstanceTable, SigTable,
+    Signature, TraitSig, TypeInfo,
 };
 pub use config::{Config, ConfigError, ConfigWarning};
-pub use foreign::verify_foreign;
+pub use foreign::{verify_foreign, verify_foreign_sourced, CompanionSource};
 pub use graph::{Module, ModuleGraph, ModuleId};
 pub use hir::{
     AwaitInfo, DeferKind, DeferredSite, DictReq, DoKind, HirTables, LitVal, QMarkTarget,

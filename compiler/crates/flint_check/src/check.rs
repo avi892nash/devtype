@@ -76,6 +76,10 @@ pub struct TypeInfo {
     /// All diagnostics (slice-A kind + coherence, plus slice-B body checks), in
     /// a deterministic order.
     pub diags: Vec<Diagnostic>,
+    /// The slice-B **body** diagnostics only, attributed to the module whose
+    /// body produced each (duplicates entries of [`TypeInfo::diags`]). The M10
+    /// driver caches these per module so a skipped body's diagnostics replay.
+    pub body_diags: Vec<(ModuleId, Diagnostic)>,
     /// The typed HIR produced by slice-B body checking.
     pub typed: crate::hir::TypedProject,
     /// Per-module fixity-**reassociated** ASTs — the exact arenas the body
@@ -218,10 +222,34 @@ pub struct InstanceRow {
 /// `MAX_PARSE_DEPTH` but that bound (1000 frames) can still exceed the default
 /// main-thread stack, so the deep work is moved off it.
 pub fn check_types(analysis: &Analysis, interner: &Interner) -> TypeInfo {
-    crate::api::on_big_stack(|| check_types_inner(analysis, interner))
+    let empty = std::collections::BTreeSet::new();
+    crate::api::on_big_stack(|| check_types_inner(analysis, interner, &empty))
 }
 
-fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
+/// Like [`check_types`], but *body* checking is skipped for the modules in
+/// `skip_bodies` — the M10 incremental driver's work-skipping seam.
+///
+/// The language guarantees this is sound: per-declaration checking means a
+/// body's verdict depends only on the module's own source and its imports'
+/// *interfaces* (never their bodies), so a module whose incremental inputs are
+/// unchanged has an unchanged body verdict — the driver replays its cached
+/// diagnostics instead. Signature lowering, kinds, coherence, derives, and
+/// fixity still run whole-program (they build the shared tables everything
+/// consumes, and are cheap relative to bodies). Skipped modules contribute **no
+/// typed HIR** — callers must not emit them (the driver reuses cached JS).
+pub fn check_types_with_skip(
+    analysis: &Analysis,
+    interner: &Interner,
+    skip_bodies: &std::collections::BTreeSet<ModuleId>,
+) -> TypeInfo {
+    crate::api::on_big_stack(|| check_types_inner(analysis, interner, skip_bodies))
+}
+
+fn check_types_inner(
+    analysis: &Analysis,
+    interner: &Interner,
+    skip_bodies: &std::collections::BTreeSet<ModuleId>,
+) -> TypeInfo {
     let mut ck = TypeCk::new(analysis, interner);
     ck.build_maps();
     ck.assign_builtins();
@@ -248,9 +276,10 @@ fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
     // `E-OP-RESERVED` / `E-OP-DUP` diagnostics are merged in here.
     let (reassoc, op_diags) = ck.build_reassociated();
     ck.diags.extend(op_diags);
-    // Slice B: check every function/let/impl-method body.
-    let (body_diags, typed) = ck.check_bodies(&names, &reassoc);
-    ck.diags.extend(body_diags);
+    // Slice B: check every function/let/impl-method body (minus the driver's
+    // skip set — see [`check_types_with_skip`]).
+    let (body_diags, typed) = ck.check_bodies(&names, &reassoc, skip_bodies);
+    ck.diags.extend(body_diags.iter().map(|(_, d)| d.clone()));
     ck.diags
         .sort_by(|a, b| crate::resolve::diag_sort_key(a).cmp(&crate::resolve::diag_sort_key(b)));
     TypeInfo {
@@ -259,6 +288,7 @@ fn check_types_inner(analysis: &Analysis, interner: &Interner) -> TypeInfo {
         instances: ck.instances,
         names,
         diags: ck.diags,
+        body_diags,
         typed,
         reassociated: reassoc,
     }
@@ -1950,7 +1980,8 @@ impl<'a> TypeCk<'a> {
         &self,
         names: &BTreeMap<DefId, String>,
         reassoc: &HashMap<ModuleId, Ast>,
-    ) -> (Vec<Diagnostic>, crate::hir::TypedProject) {
+        skip_bodies: &std::collections::BTreeSet<ModuleId>,
+    ) -> (Vec<(ModuleId, Diagnostic)>, crate::hir::TypedProject) {
         use crate::body::{BodyChecker, BodyCx};
 
         // UFCS / method-resolution indices.
@@ -1990,9 +2021,16 @@ impl<'a> TypeCk<'a> {
             module_def,
         };
 
-        let mut diags = Vec::new();
+        let mut diags: Vec<(ModuleId, Diagnostic)> = Vec::new();
         let mut typed = crate::hir::TypedProject::default();
         for job in &self.body_jobs {
+            // M10 incremental skip: a module whose cache inputs are unchanged
+            // has an unchanged body verdict (per-declaration checking), so the
+            // driver replays its cached diagnostics and JS instead of
+            // re-checking here. Skipped jobs contribute no typed HIR.
+            if skip_bodies.contains(&job.mid) {
+                continue;
+            }
             // A compiler-generated derive body lives in its own arena; ordinary
             // bodies use the fixity-reassociated module AST (operator chains
             // rewritten to calls). Either way it flows through the SAME checker.
@@ -2012,7 +2050,7 @@ impl<'a> TypeCk<'a> {
                 job.throws.clone(),
             );
             let n = res.diags.len();
-            diags.extend(res.diags);
+            diags.extend(res.diags.into_iter().map(|d| (job.mid, d)));
             match &job.target {
                 JobTarget::Decl(d) => typed.decls.push(crate::hir::TypedDecl {
                     def: *d,

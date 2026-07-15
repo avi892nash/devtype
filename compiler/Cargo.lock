@@ -199,7 +199,15 @@ dependencies = [
 name = "flint_cli"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "flint_base",
+ "flint_bundle",
+ "flint_check",
+ "flint_codegen",
+ "flint_ffi",
+ "flint_syntax",
+ "flint_types",
+ "rayon",
  "serde",
  "serde_json",
 ]

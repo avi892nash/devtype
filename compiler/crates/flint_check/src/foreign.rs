@@ -42,23 +42,54 @@ const PRIM_INFRA_EXPORTS: &[&str] = &[
     "panic",
 ];
 
-/// The bound on how deep the relative-helper closure is followed (a companion's
-/// own glue is shallow; this only guards against a pathological cycle).
-const MAX_HELPER_DEPTH: usize = 8;
+/// The bound on how many helper files the relative-helper closure processes (it
+/// counts nodes popped from the frontier, not nesting depth). A companion's own
+/// glue is shallow; this only guards against a pathological helper web.
+const MAX_HELPER_NODES: usize = 8;
+
+/// A companion or helper source file registered under a synthetic [`FileId`]
+/// during FFI verification, so a renderer (the M10 CLI) can resolve the real
+/// spans of `.ffi.js`-anchored diagnostics. Closes the M8 "synthetic FileIds"
+/// deferral: the ids are opaque during checking, but the CLI registers these
+/// sources in its `SourceMap` at the matching ids and renders real snippets.
+#[derive(Debug, Clone)]
+pub struct CompanionSource {
+    /// The synthetic [`FileId`] the diagnostics anchor into.
+    pub file: FileId,
+    /// A display path for the `--> path:line:col` header.
+    pub display: String,
+    /// The file's full source text.
+    pub src: String,
+}
 
 /// Verify every module's companion, returning all FFI diagnostics (sorted by
-/// the same key the resolver uses). Synthetic [`FileId`]s are assigned to
-/// companion/helper files (they are not registered in a `SourceMap` yet — the
-/// CLI renderer will register them once it exists); `.flint`-anchored
-/// diagnostics carry their real spans from the AST.
+/// the same key the resolver uses). Companion/helper files get synthetic
+/// [`FileId`]s starting at `1_000_000` (kept for backwards compatibility);
+/// callers that need to render the `.ffi.js` spans should use
+/// [`verify_foreign_sourced`] and register the returned [`CompanionSource`]s.
 pub fn verify_foreign(
     graph: &ModuleGraph,
     config: &Config,
     interner: &Interner,
 ) -> Vec<Diagnostic> {
+    verify_foreign_sourced(graph, config, interner, 1_000_000).0
+}
+
+/// Like [`verify_foreign`], but companion/helper files are numbered from
+/// `file_id_base` upward and their sources are returned alongside the
+/// diagnostics (in ascending [`FileId`] order), so the CLI can register them in
+/// a `SourceMap` and render real `.ffi.js` spans. Pass `graph.files.len() as u32`
+/// as the base so the ids continue past the `.flint` file ids.
+pub fn verify_foreign_sourced(
+    graph: &ModuleGraph,
+    config: &Config,
+    interner: &Interner,
+    file_id_base: u32,
+) -> (Vec<Diagnostic>, Vec<CompanionSource>) {
     let mut out = Vec::new();
+    let mut sources: Vec<CompanionSource> = Vec::new();
     // Synthetic FileId allocator for companion + helper files.
-    let mut next_synth: u32 = 1_000_000;
+    let mut next_synth: u32 = file_id_base;
     let mut synth = || {
         let id = FileId(next_synth);
         next_synth += 1;
@@ -97,6 +128,11 @@ pub fn verify_foreign(
             // A primary module with no foreign decls might still have an orphan
             // companion sitting next to it.
             if let Some((cfile, csrc, disp)) = companion_of(graph, mid, &mut synth) {
+                sources.push(CompanionSource {
+                    file: cfile,
+                    display: disp.clone(),
+                    src: csrc.clone(),
+                });
                 let cfg = verify_config(config, &m.path);
                 let inputs = CompanionInputs {
                     module_path: &m.path,
@@ -165,6 +201,22 @@ pub fn verify_foreign(
             None => Vec::new(),
         };
 
+        // Record the companion + helper sources so the CLI can render their spans.
+        if let Some((cfile, csrc, cdisp)) = &companion {
+            sources.push(CompanionSource {
+                file: *cfile,
+                display: cdisp.clone(),
+                src: csrc.clone(),
+            });
+        }
+        for (hi, h) in helpers.iter().enumerate() {
+            sources.push(CompanionSource {
+                file: h.file,
+                display: format!("{} (helper #{})", disp, hi + 1),
+                src: h.src.clone(),
+            });
+        }
+
         let inputs = CompanionInputs {
             module_path: &m.path,
             companion_display: &disp,
@@ -180,7 +232,8 @@ pub fn verify_foreign(
     }
 
     out.sort_by(|a, b| crate::resolve::diag_sort_key(a).cmp(&crate::resolve::diag_sort_key(b)));
-    out
+    sources.sort_by_key(|s| s.file.0);
+    (out, sources)
 }
 
 /// FILE PROVENANCE: whether a module's source file was discovered under the
@@ -600,12 +653,12 @@ fn collect_helpers(
     let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
     let mut out: Vec<HelperFile> = Vec::new();
     let mut frontier: Vec<(String, PathBuf)> = vec![(companion_src.to_string(), base_dir)];
-    let mut depth = 0;
+    let mut processed = 0;
     while let Some((src, dir)) = frontier.pop() {
-        if depth > MAX_HELPER_DEPTH {
+        if processed > MAX_HELPER_NODES {
             break;
         }
-        depth += 1;
+        processed += 1;
         let scan = flint_ffi::scan(FileId(0), &src);
         for im in &scan.imports {
             if im.class != ImportClass::Relative {

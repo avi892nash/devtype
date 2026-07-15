@@ -8,9 +8,19 @@ license.workspace = true
 name = "flint"
 path = "src/main.rs"
 
+[lib]
+name = "flint_cli"
+path = "src/lib.rs"
+
 [dependencies]
 flint_base = { workspace = true }
-
-[dev-dependencies]
+flint_syntax = { workspace = true }
+flint_types = { workspace = true }
+flint_check = { workspace = true }
+flint_ffi = { workspace = true }
+flint_codegen = { workspace = true }
+flint_bundle = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

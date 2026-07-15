@@ -98,6 +98,22 @@ pub fn build(
     opts: &BuildOptions,
 ) -> BuildOutput {
     let proj = emit_project(a, ti, itn);
+    build_with_js(a, ti, cfg, itn, opts, proj)
+}
+
+/// Like [`build`], but with the per-module emitted JS supplied by the caller —
+/// the M10 incremental driver's seam: cache-hit modules' JS comes from the
+/// content-addressed store instead of being re-emitted, and only cache misses
+/// are emitted fresh. `proj` must cover every discovered module (module path ->
+/// emitted ES-module text), exactly the shape [`emit_project`] returns.
+pub fn build_with_js(
+    a: &Analysis,
+    ti: &TypeInfo,
+    cfg: &Config,
+    itn: &Interner,
+    opts: &BuildOptions,
+    proj: BTreeMap<String, String>,
+) -> BuildOutput {
     let refs = emit_refs(a, ti, itn);
 
     let entries: BTreeMap<String, String> = cfg

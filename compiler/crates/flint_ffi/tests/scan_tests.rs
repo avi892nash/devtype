@@ -682,15 +682,20 @@ fn bare_eval_still_lints() {
     );
 }
 
-// ---- m2: extraExports "error" severity elevation (deferred to M10) --------
+// ---- m2: extraExports "error" severity elevation (wired in M10) -----------
 
-/// TODO(M10): `ffi.extraExports: "error"` must FAIL THE BUILD. The severity
-/// elevation lives in the CLI driver, which does not exist yet — this test
-/// documents the contract so the wiring cannot be silently forgotten. Un-ignore
-/// it when the driver lands and make it assert the build fails (exit code /
-/// error-severity classification) on a W-FFI-EXTRA under `error` mode.
+/// `ffi.extraExports: "error"` must FAIL THE BUILD. The contract has two halves:
+///
+/// 1. **flint_ffi's half (this test):** `verify_companion` under
+///    [`ExtraExports::Error`] still produces the `W-FFI-EXTRA` *code* (the code
+///    is preserved — the mode does not mint a new one). The severity *elevation*
+///    is deliberately not applied here: severity is authored per code
+///    ([`flint_base::ErrCode::severity`]), and this crate has no policy layer.
+/// 2. **The CLI driver's half:** it renders/counts that `W-FFI-EXTRA` as an
+///    error under `error` mode and exits non-zero — asserted end-to-end by
+///    `extra_exports_error_mode_fails_the_build_via_cli` in
+///    `crates/flint_cli/tests/exit_gates.rs`.
 #[test]
-#[ignore = "TODO(M10): extraExports=error severity elevation needs the CLI driver"]
 fn extra_exports_error_mode_fails_the_build() {
     let decl = [member("f", ForeignKind::Fn, 1)];
     let cfg = VerifyConfig {
@@ -712,8 +717,7 @@ fn extra_exports_error_mode_fails_the_build() {
         anchor: Span::new(FileId(1), 0, 1),
     };
     let diags = verify_companion(&inputs);
-    // Today: the W-FFI-EXTRA diagnostic is produced (same as "warn")...
+    // The W-FFI-EXTRA diagnostic is produced with its code preserved; the CLI
+    // driver elevates it to error severity (see the crate-level test cited above).
     assert!(diags.iter().any(|d| d.code.code_str() == "W-FFI-EXTRA"));
-    // ...M10 must additionally make it build-failing. Placeholder assertion:
-    panic!("wire error-severity elevation into the M10 CLI driver");
 }

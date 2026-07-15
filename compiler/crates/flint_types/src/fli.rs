@@ -122,6 +122,19 @@ pub fn interface_hash(text: &str) -> String {
 /// for a block. The header path passed as `module_path` is the source module
 /// header.
 pub fn derive_interface(ast: &Ast, interner: &Interner, file: &File, sealed: bool) -> String {
+    derive_interface_parts(ast, interner, file, sealed).render()
+}
+
+/// Like [`derive_interface`], but returns the structured [`Interface`] instead
+/// of rendered text — so a caller with cross-module knowledge (the checker's
+/// `derive_all_interfaces`) can annotate re-export entries with their resolved
+/// signature hashes (§j) before rendering.
+pub fn derive_interface_parts(
+    ast: &Ast,
+    interner: &Interner,
+    file: &File,
+    sealed: bool,
+) -> Interface {
     let path: Vec<String> = file
         .module_path
         .iter()
@@ -141,6 +154,20 @@ pub fn derive_block_interface(
     block_decls: &[DeclId],
     sealed: bool,
 ) -> String {
+    derive_block_interface_parts(ast, interner, full_path, file_imports, block_decls, sealed)
+        .render()
+}
+
+/// The [`Interface`]-returning form of [`derive_block_interface`] (see
+/// [`derive_interface_parts`]).
+pub fn derive_block_interface_parts(
+    ast: &Ast,
+    interner: &Interner,
+    full_path: &[String],
+    file_imports: &[Import],
+    block_decls: &[DeclId],
+    sealed: bool,
+) -> Interface {
     derive_from_decls(ast, interner, full_path, file_imports, block_decls, sealed)
 }
 
@@ -151,7 +178,7 @@ fn derive_from_decls(
     imports: &[Import],
     decls: &[DeclId],
     sealed: bool,
-) -> String {
+) -> Interface {
     let mut d = Deriver {
         ast,
         interner,
@@ -165,13 +192,31 @@ fn derive_from_decls(
     // no exported signature mentions is dropped from the interface.
     let import_lines = d.retained_imports(imports);
 
-    let iface = Interface {
+    Interface {
         module_path: path.to_vec(),
         sealed,
         imports: import_lines,
         decls: d.decl_lines,
-    };
-    iface.render()
+    }
+}
+
+/// The marker that introduces a re-export entry's resolved-signature hash
+/// annotation: `export { mount } from App.Editor.Mount  // sig <hex>`.
+///
+/// Why it exists (§j soundness): a re-export line printed verbatim would keep a
+/// barrel's `.fli` bytes unchanged when a re-exported *signature* changes in
+/// the source module — breaking the normative incremental formula (a
+/// dependent's cache key reads only its direct imports' `.fli` hashes). The
+/// checker's `derive_all_interfaces` therefore appends the blake3 hash of the
+/// resolved source signature(s) to every `export … from` entry, so a signature
+/// edit rolls the barrel's `.fli` bytes (and only then its importers' keys),
+/// while a body edit provably cannot. [`parse_interface`] reattaches the
+/// annotation, keeping round-trip byte-exact.
+pub const REEXPORT_SIG_MARKER: &str = "// sig ";
+
+/// Append a resolved-signature hash annotation to a re-export entry.
+pub fn annotate_reexport(entry: &str, hash_hex: &str) -> String {
+    format!("{entry}  {REEXPORT_SIG_MARKER}{hash_hex}")
 }
 
 struct Deriver<'a> {

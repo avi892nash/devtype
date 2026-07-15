@@ -1,14 +1,28 @@
-//! `flint` — the Flint command-line driver.
+//! `flint` — the Flint command-line driver (M10).
 //!
-//! Future role: the `flint check` / `flint build` entry point that wires the
-//! syntax, type, check, ffi, codegen, and bundle crates together and renders
-//! diagnostics via [`flint_base`]. M0 ships only a placeholder so the workspace
-//! builds a runnable binary; real subcommands arrive in later milestones.
+//! A thin shell: parse argv, dispatch through [`flint_cli::run`], flush, exit.
 
 #![forbid(unsafe_code)]
 
+use std::io::Write;
+
 fn main() {
-    // Placeholder driver. The real CLI is implemented in a later milestone.
-    eprintln!("flint: the compiler driver is not yet implemented (milestone M0)");
-    std::process::exit(2);
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = match flint_cli::args::parse(&argv) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("flint: {e}");
+            eprintln!("try `flint --help`");
+            std::process::exit(2);
+        }
+    };
+
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let mut out = stdout.lock();
+    let mut err = stderr.lock();
+    let code = flint_cli::run(cmd, &mut out, &mut err);
+    let _ = out.flush();
+    let _ = err.flush();
+    std::process::exit(code);
 }

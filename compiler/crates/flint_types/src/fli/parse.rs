@@ -61,6 +61,29 @@ pub fn parse_interface(text: &str, interner: &Interner) -> Result<Interface, Int
         }
     }
 
+    // Reattach re-export signature-hash annotations (`// sig <hex>`, see
+    // [`super::REEXPORT_SIG_MARKER`]): the shared parser treats them as
+    // comments, so re-rendering would drop them and break byte-exact
+    // round-trip. Scan the raw text for annotated lines and re-append each
+    // annotation to the decl entry whose re-rendered text equals the line's
+    // code part, in order.
+    let mut annotated: Vec<(String, &str)> = Vec::new();
+    for line in text.lines() {
+        if let Some(pos) = line.find(super::REEXPORT_SIG_MARKER) {
+            annotated.push((line[..pos].trim_end().to_string(), line));
+        }
+    }
+    let mut next = 0usize;
+    for d in &mut decls {
+        if next >= annotated.len() {
+            break;
+        }
+        if *d == annotated[next].0 {
+            *d = annotated[next].1.to_string();
+            next += 1;
+        }
+    }
+
     Ok(Interface {
         module_path,
         sealed,

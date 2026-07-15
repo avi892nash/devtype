@@ -40,3 +40,4 @@ flint_types = { path = "crates/flint_types" }
 flint_check = { path = "crates/flint_check" }
 flint_ffi = { path = "crates/flint_ffi" }
 flint_codegen = { path = "crates/flint_codegen" }
+flint_bundle = { path = "crates/flint_bundle" }

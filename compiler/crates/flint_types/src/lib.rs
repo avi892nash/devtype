@@ -22,8 +22,9 @@ pub mod fli;
 pub mod ty;
 
 pub use fli::{
-    derive_block_interface, derive_interface, interface_hash, parse_interface, Interface,
-    InterfaceParseError,
+    annotate_reexport, derive_block_interface, derive_block_interface_parts, derive_interface,
+    derive_interface_parts, interface_hash, parse_interface, Interface, InterfaceParseError,
+    REEXPORT_SIG_MARKER,
 };
 pub use ty::{
     unify, CtorParamId, Kind, Subst, Ty, TyPrinter, TyVarId, TypeError, TypeErrorKind, Unifier,

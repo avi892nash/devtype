@@ -105,35 +105,253 @@ where
 
 /// Derive the `.fli` text for every module (file primary and block). Blocks
 /// use their file's imports lexically. Deterministic map keyed by module path.
+///
+/// **Re-export projection (§j soundness).** A barrel's `.fli` records re-export
+/// *edges*; printed verbatim, a `export { inc } from App.A` line would keep the
+/// barrel's bytes unchanged when `inc`'s *signature* changes in `App.A` —
+/// breaking the normative incremental formula (a dependent's cache key reads
+/// only its direct imports' `.fli` hashes). So after the pure per-module
+/// projection, every `export … from P` entry is annotated with the blake3 hash
+/// of the **resolved source signature(s)** from `P`'s final interface
+/// (`// sig <hex>`, [`flint_types::REEXPORT_SIG_MARKER`]): a signature edit in
+/// `P` rolls the barrel's `.fli` bytes (and only then its importers' keys); a
+/// body edit provably cannot. Modules are processed in re-export dependency
+/// order so chained barrels propagate; re-export cycles (a compile error
+/// elsewhere) degrade to unannotated deterministic order.
 pub fn derive_all_interfaces(graph: &ModuleGraph, interner: &Interner) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for mi in 0..graph.modules.len() {
+    let n = graph.modules.len();
+
+    // Phase 1: the pure per-module projection, structured. Also collect each
+    // module's re-export records and each interface entry's exported names.
+    struct ReexRec {
+        /// Index into the module's `Interface::decls`.
+        entry: usize,
+        /// The `from` module path (dotted), when present and discovered.
+        from: Option<String>,
+        /// The SOURCE name of each item (`export { a as b } from P` → `a`).
+        source_names: Vec<String>,
+        star: bool,
+    }
+    struct ModIface {
+        iface: flint_types::Interface,
+        /// Exported names declared by each `decls` entry (aliases for
+        /// re-exports); `None` marks a `export *` entry, which may declare any
+        /// name — the conservative lookup below includes it.
+        entry_names: Vec<Option<Vec<String>>>,
+        reexports: Vec<ReexRec>,
+    }
+
+    let mut mods: Vec<Option<ModIface>> = Vec::with_capacity(n);
+    for mi in 0..n {
         let mid = ModuleId(mi as u32);
         let m = graph.module(mid);
         let ast = graph.ast_of(mid);
         let file = graph.file_of(mid);
         let path_segs: Vec<String> = m.path.split('.').map(|s| s.to_string()).collect();
-        let text = match m.source {
-            ModuleSource::File => {
-                flint_types::derive_interface(ast, interner, file, m.is_sealed_facade)
+        let (iface, decl_ids): (flint_types::Interface, Vec<flint_syntax::ast::DeclId>) =
+            match m.source {
+                ModuleSource::File => (
+                    flint_types::derive_interface_parts(ast, interner, file, m.is_sealed_facade),
+                    file.decls.clone(),
+                ),
+                ModuleSource::Block(id) => {
+                    let DeclKind::ModuleBlock { decls, .. } = &ast.decl(id).kind else {
+                        mods.push(None);
+                        continue;
+                    };
+                    (
+                        flint_types::derive_block_interface_parts(
+                            ast,
+                            interner,
+                            &path_segs,
+                            &file.imports,
+                            decls,
+                            m.is_sealed_facade,
+                        ),
+                        decls.clone(),
+                    )
+                }
+            };
+
+        // Walk the decls in the SAME order the deriver collects, mapping each
+        // retained entry to its exported names and recording re-exports.
+        let mut entry_names: Vec<Option<Vec<String>>> = Vec::with_capacity(iface.decls.len());
+        let mut reexports: Vec<ReexRec> = Vec::new();
+        let mut entry = 0usize;
+        for &did in &decl_ids {
+            let decl = ast.decl(did);
+            if matches!(decl.kind, DeclKind::ModuleBlock { .. }) {
+                continue;
             }
-            ModuleSource::Block(id) => {
-                let DeclKind::ModuleBlock { decls, .. } = &ast.decl(id).kind else {
+            if flint_types::fli::render_interface_decl(ast, interner, did).is_none() {
+                continue;
+            }
+            let names = exported_names_of(decl, interner);
+            if let DeclKind::ReExport(re) = &decl.kind {
+                let from = re
+                    .from
+                    .as_ref()
+                    .map(|segs| path_string(segs, interner))
+                    .filter(|p| graph.by_path.contains_key(p));
+                let source_names = re
+                    .items
+                    .iter()
+                    .map(|it| interner.resolve(it.name).to_string())
+                    .collect();
+                reexports.push(ReexRec {
+                    entry,
+                    from,
+                    source_names,
+                    star: re.star,
+                });
+            }
+            entry_names.push(names);
+            entry += 1;
+        }
+        debug_assert_eq!(entry, iface.decls.len());
+        mods.push(Some(ModIface {
+            iface,
+            entry_names,
+            reexports,
+        }));
+    }
+
+    // Phase 2: process modules in re-export dependency order (Kahn over the
+    // `from` edges only), annotating each re-export entry from its source
+    // module's FINAL (already-annotated) interface.
+    let mut indeg: Vec<usize> = vec![0; n];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (mi, mo) in mods.iter().enumerate() {
+        let Some(mo) = mo else { continue };
+        for re in &mo.reexports {
+            if let Some(from) = &re.from {
+                if let Some(&src) = graph.by_path.get(from) {
+                    indeg[mi] += 1;
+                    dependents[src.0 as usize].push(mi);
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    let mut ready: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
+    while let Some(i) = ready.pop() {
+        order.push(i);
+        for &d in &dependents[i] {
+            indeg[d] -= 1;
+            if indeg[d] == 0 {
+                ready.push(d);
+            }
+        }
+    }
+    // Re-export cycles (a compile error elsewhere): append leftovers in index
+    // order so every module still renders deterministically.
+    if order.len() < n {
+        let seen: std::collections::BTreeSet<usize> = order.iter().copied().collect();
+        order.extend((0..n).filter(|i| !seen.contains(i)));
+    }
+
+    // The declaring entries of `name` in a finalized module: entries that
+    // explicitly declare it, else any `export *` entries (conservative).
+    fn declaring_entries<'m>(mo: &'m ModIface, name: &str) -> Vec<&'m str> {
+        let mut out: Vec<&str> = Vec::new();
+        for (i, names) in mo.entry_names.iter().enumerate() {
+            if let Some(names) = names {
+                if names.iter().any(|x| x == name) {
+                    out.push(&mo.iface.decls[i]);
+                }
+            }
+        }
+        if out.is_empty() {
+            for (i, names) in mo.entry_names.iter().enumerate() {
+                if names.is_none() {
+                    out.push(&mo.iface.decls[i]);
+                }
+            }
+        }
+        out
+    }
+
+    for &mi in &order {
+        // Collect annotations first (immutable borrows of source modules), then
+        // apply to this module.
+        let mut updates: Vec<(usize, String)> = Vec::new();
+        if let Some(mo) = &mods[mi] {
+            for re in &mo.reexports {
+                let Some(from) = &re.from else { continue };
+                let Some(&src) = graph.by_path.get(from) else {
                     continue;
                 };
-                flint_types::fli::derive_block_interface(
-                    ast,
-                    interner,
-                    &path_segs,
-                    &file.imports,
-                    decls,
-                    m.is_sealed_facade,
-                )
+                let Some(srcm) = &mods[src.0 as usize] else {
+                    continue;
+                };
+                let mut input = String::from("reexport-sig-v1\0");
+                if re.star {
+                    input.push_str(&srcm.iface.render());
+                } else {
+                    for source_name in &re.source_names {
+                        input.push_str(source_name);
+                        input.push('\0');
+                        let entries = declaring_entries(srcm, source_name);
+                        if entries.is_empty() {
+                            input.push_str("missing\0");
+                        }
+                        for e in entries {
+                            input.push_str(e);
+                            input.push('\0');
+                        }
+                    }
+                }
+                let hex = flint_types::interface_hash(&input);
+                updates.push((re.entry, hex[..16].to_string()));
             }
-        };
-        out.insert(m.path.clone(), text);
+        }
+        if let Some(mo) = &mut mods[mi] {
+            for (entry, hex) in updates {
+                mo.iface.decls[entry] =
+                    flint_types::annotate_reexport(&mo.iface.decls[entry], &hex);
+            }
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    for (mi, mo) in mods.into_iter().enumerate() {
+        if let Some(mo) = mo {
+            out.insert(graph.modules[mi].path.clone(), mo.iface.render());
+        }
     }
     out
+}
+
+/// The exported names an interface entry declares, or `None` for a `export *`
+/// re-export (whose name set is not syntactically known).
+fn exported_names_of(decl: &flint_syntax::ast::Decl, interner: &Interner) -> Option<Vec<String>> {
+    use flint_syntax::ast::{ForeignDecl, MethodName};
+    let name = |s: flint_base::Symbol| interner.resolve(s).to_string();
+    match &decl.kind {
+        DeclKind::Fn(f) => Some(match f.name {
+            MethodName::Ident(s) => vec![name(s)],
+            MethodName::Pure => vec!["pure".to_string()],
+        }),
+        DeclKind::Let { name: s, .. }
+        | DeclKind::TypeAlias { name: s, .. }
+        | DeclKind::Record { name: s, .. }
+        | DeclKind::Enum { name: s, .. }
+        | DeclKind::Trait { name: s, .. } => Some(vec![name(*s)]),
+        DeclKind::Foreign(fd) => Some(vec![match fd {
+            ForeignDecl::Fn { name: s, .. }
+            | ForeignDecl::Let { name: s, .. }
+            | ForeignDecl::Type { name: s, .. } => name(*s),
+        }]),
+        DeclKind::ReExport(re) if re.star => None,
+        DeclKind::ReExport(re) => Some(
+            re.items
+                .iter()
+                .map(|it| name(it.alias.unwrap_or(it.name)))
+                .collect(),
+        ),
+        // Impl rows and everything else declare no importable names.
+        _ => Some(Vec::new()),
+    }
 }
 
 /// Scan every `import(P)` expression site and apply the seal check: a dynamic

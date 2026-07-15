@@ -18,8 +18,8 @@ interface App.Editor
 
 sealed
 
-export { type Doc } from App.Editor.Api
-export { mount, toolbar } from App.Editor.Mount
+export { type Doc } from App.Editor.Api  // sig 0072d263e4319200
+export { mount, toolbar } from App.Editor.Mount  // sig 77eaa09bd2d4e808
 
 ========== App.Editor.Api ==========
 interface App.Editor.Api

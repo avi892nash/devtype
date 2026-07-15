@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DevType — types that actually type-check</title>
+  <meta name="description" content="DevType is a statically-typed language that compiles to readable JavaScript." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="site.css" />
+  <link rel="icon" href="assets/coin.png" />
+</head>
+<body>
+  <!-- 1. scroll-progress slime -->
+  <div class="progress" aria-hidden="true"><div class="progress-dot" id="progressDot"></div></div>
+
+  <!-- 2. nav -->
+  <nav class="nav">
+    <a class="brand" href="#top" aria-label="DevType home">
+      <span class="brand-chip"></span>
+      <span class="brand-name">DevType</span>
+    </a>
+    <div class="nav-links">
+      <a href="../docs/index.md">DOCS</a>
+      <a href="#" rel="nofollow">GITHUB</a>
+    </div>
+  </nav>
+
+  <!-- 3. hero -->
+  <header class="hero" id="top">
+    <div class="sky" id="sky"></div>
+    <div class="stars" id="stars" aria-hidden="true"></div>
+    <img class="sun-el pixel" id="sun" src="assets/sun.png" alt="" />
+    <img class="moon-el pixel" id="moon" src="assets/moon.png" alt="" />
+    <div class="cloud c1"></div>
+    <div class="cloud c2"></div>
+    <div class="cloud c3"></div>
+
+    <div class="title-cluster" id="titleCluster">
+      <!-- slime mascot -->
+      <div class="slime" id="slime" title="boop the slime">
+        <div class="slime-hop">
+          <div class="slime-shadow"></div>
+          <div class="slime-body">
+            <div class="slime-spec"></div>
+            <div class="slime-cheek left"></div>
+            <div class="slime-cheek right"></div>
+            <div class="slime-eye left"><div class="slime-pupil"></div></div>
+            <div class="slime-eye right"><div class="slime-pupil"></div></div>
+          </div>
+          <div class="dust d1"></div>
+          <div class="dust d2"></div>
+          <div class="dust d3"></div>
+        </div>
+      </div>
+
+      <h1 class="title">DevType</h1>
+      <div class="cracks" aria-hidden="true">
+        <span class="crack"></span><span class="crack"></span>
+        <span class="crack"></span><span class="crack"></span>
+      </div>
+
+      <p class="tagline">Types that actually type-check — compiling to JavaScript you'd be happy to write by hand.</p>
+
+      <div class="cta">
+        <a class="btn btn-primary" href="../docs/getting-started.md">Get Started</a>
+        <a class="btn btn-secondary" href="../docs/getting-started.md#the-playground">Playground</a>
+      </div>
+
+      <div class="install">
+        <span class="dollar">$</span>
+        <span class="cmd" id="installCmd">npm i -D devtype</span>
+        <button class="copy" id="copyBtn" type="button">COPY</button>
+      </div>
+    </div>
+
+    <!-- infinite walking ground -->
+    <div class="ground" id="ground" aria-hidden="true">
+      <div class="ground-strip" id="groundStrip"></div>
+    </div>
+  </header>
+
+  <!-- 4. why -->
+  <section id="why" class="sec-pad">
+    <div class="wrap">
+      <h2 class="h2">Why DevType?</h2>
+      <p class="sub">Small language. Serious guarantees. Zero surprises.</p>
+      <div class="cards" id="whyCards"></div>
+    </div>
+  </section>
+
+  <!-- 5. code showcase -->
+  <section class="sec-pad">
+    <div class="showcase">
+      <div class="showcase-bar">
+        <span class="label">▶ SOURCE → OUTPUT</span>
+        <span class="dots"><span style="background:#e0556b"></span><span style="background:#f2b134"></span><span style="background:#49c07c"></span></span>
+      </div>
+      <div class="showcase-grid">
+<pre class="src"><span class="tok-kw">module</span> App.Main
+
+<span class="tok-kw">import</span> Std.Console (<span class="tok-fn">println</span>)
+
+<span class="tok-kw">enum</span> <span class="tok-ty">Badge</span> {
+  Gold,
+  Silver,
+  Bronze,
+}
+
+<span class="tok-kw">function</span> <span class="tok-fn">label</span>(b: <span class="tok-ty">Badge</span>) -> <span class="tok-ty">String</span> {
+  <span class="tok-kw">match</span> b {
+    Gold   => <span class="tok-str">"gold"</span>,
+    Silver => <span class="tok-str">"silver"</span>,
+    Bronze => <span class="tok-str">"bronze"</span>,
+  }
+}
+
+<span class="tok-kw">function</span> <span class="tok-fn">greet</span>(name: <span class="tok-ty">String</span>, b: <span class="tok-ty">Badge</span>) -> <span class="tok-ty">String</span> =
+  <span class="tok-str">`hi ${name} - earned a ${label(b)}`</span>
+
+<span class="tok-kw">export function</span> <span class="tok-fn">main</span>() -> <span class="tok-ty">Effect</span>&lt;<span class="tok-ty">Unit</span>&gt; {
+  <span class="tok-fn">println</span>(<span class="tok-fn">greet</span>(<span class="tok-str">"world"</span>, Gold))
+}</pre>
+<pre class="out"><span class="tok-com">// entry chunk `main` — generated by DevType.</span>
+<span class="tok-kw">import</span> { __devtypeInitManifest } <span class="tok-kw">from</span> <span class="tok-str">"./runtime.js"</span>;
+<span class="tok-kw">import</span> { println } <span class="tok-kw">from</span> <span class="tok-str">"./std/console.js"</span>;
+
+<span class="tok-kw">import</span> manifest <span class="tok-kw">from</span> <span class="tok-str">"./manifest.json"</span> with { type: <span class="tok-str">"json"</span> };
+<span class="tok-fn">__devtypeInitManifest</span>(manifest);
+
+<span class="tok-com">// module App.Main</span>
+<span class="tok-kw">const</span> Gold = { tag: <span class="tok-str">"Gold"</span> };
+<span class="tok-kw">const</span> Silver = { tag: <span class="tok-str">"Silver"</span> };
+<span class="tok-kw">const</span> Bronze = { tag: <span class="tok-str">"Bronze"</span> };
+<span class="tok-kw">function</span> <span class="tok-fn">label</span>(b) {
+  <span class="tok-kw">switch</span> (b.tag) {
+    <span class="tok-kw">case</span> <span class="tok-str">"Gold"</span>: { <span class="tok-kw">return</span> <span class="tok-str">"gold"</span>; }
+    <span class="tok-kw">case</span> <span class="tok-str">"Silver"</span>: { <span class="tok-kw">return</span> <span class="tok-str">"silver"</span>; }
+    <span class="tok-kw">case</span> <span class="tok-str">"Bronze"</span>: { <span class="tok-kw">return</span> <span class="tok-str">"bronze"</span>; }
+  }
+}
+<span class="tok-kw">function</span> <span class="tok-fn">greet</span>(name, b) {
+  <span class="tok-kw">return</span> <span class="tok-str">`hi ${name} - earned a ${label(b)}`</span>;
+}
+<span class="tok-kw">function</span> <span class="tok-fn">main</span>() {
+  <span class="tok-kw">return</span> () => {
+    <span class="tok-kw">return</span> <span class="tok-fn">println</span>(<span class="tok-fn">greet</span>(<span class="tok-str">"world"</span>, Gold))();
+  };
+}
+
+<span class="tok-kw">export</span> { main };</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. playground teaser -->
+  <section class="sec-pad">
+    <div class="wrap">
+      <div class="pg-frame">
+        <div class="pg-scene">
+          <div class="pg-title press">INSERT CODE TO PLAY</div>
+          <div class="cartridge mono">
+            <div class="ln"><span class="num">1</span>  greet("world", Gold)</div>
+            <div class="ln"><span class="num">2</span>  &gt; "hi world - earned a gold"<span class="cursor-block"></span></div>
+            <div class="ln ok">&gt; compiled &amp; running ✓</div>
+          </div>
+          <div class="pg-hud" id="pgHud"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. tooling -->
+  <section class="sec-pad">
+    <div class="wrap">
+      <h2 class="h2">Tooling</h2>
+      <div class="tools">
+        <div class="tool">
+          <h3>▶ CLI</h3>
+          <div class="terminal mono">
+            <div><span class="p">$</span> devtype build</div>
+            <div class="ok">Build: 1 chunk(s), 1 std module(s) + loader.</div>
+            <div class="ok">Wrote 6 to ./out</div>
+            <div class="ok">devtype: ok</div>
+          </div>
+        </div>
+        <div class="tool">
+          <h3>▶ VS CODE</h3>
+          <div class="editor-mock" id="editorMock"></div>
+          <p class="sub" style="margin-top:12px;text-align:left">syntax + inline types</p>
+        </div>
+        <div class="tool">
+          <h3>▶ PACKAGES</h3>
+          <div class="chips">
+            <span class="chip">npm</span><span class="chip">deno</span><span class="chip">bun</span>
+          </div>
+          <p class="sub" style="margin-top:12px;text-align:left">one binary, every runtime</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. doors -->
+  <section class="sec-pad">
+    <div class="wrap">
+      <h2 class="h2">Choose a Door</h2>
+      <div class="doors">
+        <a class="door d1" href="../docs/getting-started.md"><span class="knob"></span><span class="door-label">GETTING STARTED</span></a>
+        <a class="door d2" href="../docs/guide"><span class="knob"></span><span class="door-label">GUIDE</span></a>
+        <a class="door d3" href="../docs/reference"><span class="knob"></span><span class="door-label">REFERENCE</span></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. footer -->
+  <footer class="footer">
+    <div class="wrap footer-grid">
+      <div class="footer-left">
+        <div class="fname">DevType</div>
+        <div class="fmeta">MIT License · <a href="#">GitHub</a> · made with slime</div>
+      </div>
+      <div class="footer-center">
+        <div class="sleep-slime">
+          <div class="sleep-body"></div>
+          <div class="sleep-eye left"></div>
+          <div class="sleep-eye right"></div>
+          <div class="zzz z1">z</div>
+          <div class="zzz z2">z</div>
+        </div>
+      </div>
+      <div class="footer-right">
+        <span class="vchip">v0.1.0</span>
+        <div style="margin-top:8px"><a href="#" id="show404">404 demo</a></div>
+      </div>
+    </div>
+    <div class="grass-strip"></div>
+  </footer>
+
+  <!-- click-reward layer -->
+  <div class="heart-layer" id="heartLayer" aria-hidden="true"></div>
+
+  <!-- pause control -->
+  <button class="pause-ctl" id="pauseCtl" type="button">❚❚ PAUSE</button>
+
+  <!-- 404 screen -->
+  <div class="screen-404" id="screen404" role="dialog" aria-label="Not found">
+    <h1 class="press">404</h1>
+    <div class="chest-scene">
+      <div class="chest"><div class="lock"></div></div>
+      <div class="chest-lid"></div>
+      <div class="chest-slime">
+        <div class="e left"></div>
+        <div class="e right"></div>
+      </div>
+    </div>
+    <p>This chest is empty… nothing to compile here.</p>
+    <button class="btn btn-primary" id="back404" type="button">Back to Base</button>
+  </div>
+
+  <script src="site.js" defer></script>
+</body>
+</html>

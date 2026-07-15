@@ -1,6 +1,7 @@
 //! M5 effects-checker tests: `throws`/`async` coloring, the C1–C9 `?` table,
-//! `try { } catch`, `!`, `do`-notation over each `DoKind`, `pure`, the
-//! Effect-only `for` spine, and `match` exhaustiveness + usefulness.
+//! `try { } catch`, `!`, `do`-notation over each `DoKind`, `pure`, the `for`
+//! comprehension (a pure `map`; iterating effects collects them), and `match`
+//! exhaustiveness + usefulness.
 
 use std::path::PathBuf;
 
@@ -684,19 +685,37 @@ fn do_effect_kind() {
 }
 
 #[test]
-fn do_effect_for_spine() {
+fn do_effect_for_sequenced() {
+    // `for` is a pure comprehension: iterating over effects COLLECTS them into
+    // `Array<Effect<Unit>>`. To run them, sequence the collection explicitly
+    // (`|> sequenceAll`) as an ordinary do-block spine expression.
     let src = "module M\n\
         import Std.Ref (Ref)\n\
+        import Std.Effect (sequenceAll)\n\
         export function f(xs: Array<Int>) -> Effect<Int> {\n\
         \x20 do {\n\
         \x20   let r <- Ref.new(0)\n\
         \x20   for x in xs {\n\
         \x20     Ref.modify(r, (n) => n + x)\n\
-        \x20   }\n\
+        \x20   } |> sequenceAll\n\
         \x20   Ref.read(r)\n\
         \x20 }\n\
         }\n";
     assert_clean("dofor", src);
+}
+
+#[test]
+fn for_over_effects_collects_array() {
+    // A `for` whose body is `Effect<Unit>` produces an `Array<Effect<Unit>>` —
+    // legal in a pure function, running nothing.
+    let src = "module M\n\
+        import Std.Ref (Ref)\n\
+        export function jobs(rs: Array<Ref<Int>>) -> Array<Effect<Unit>> {\n\
+        \x20 for r in rs {\n\
+        \x20   Ref.modify(r, (n) => n + 1)\n\
+        \x20 }\n\
+        }\n";
+    assert_clean("forcollect", src);
 }
 
 #[test]
@@ -762,18 +781,17 @@ fn pure_ascribed_outside_do_ok() {
 }
 
 #[test]
-fn for_outside_effect_do() {
-    // A `for` spine in a do block over Result is not allowed.
+fn for_in_pure_function_legal() {
+    // `for` is a pure comprehension (revision 2026-07-09): legal anywhere an
+    // expression is, with no effect-context requirement. `for n in xs { n * 2 }`
+    // types as `Array<Int>`.
     let src = "module M\n\
-        export function f(xs: Array<Int>) -> Result<Int, String> {\n\
-        \x20 do {\n\
-        \x20   for x in xs {\n\
-        \x20     Ok(x)\n\
-        \x20   }\n\
-        \x20   Ok(0)\n\
+        export function doubled(xs: Array<Int>) -> Array<Int> {\n\
+        \x20 for n in xs {\n\
+        \x20   n * 2\n\
         \x20 }\n\
         }\n";
-    assert!(has(&codes("forres", src), "E-TYPE-MISMATCH"));
+    assert_clean("forpure", src);
 }
 
 // ===========================================================================

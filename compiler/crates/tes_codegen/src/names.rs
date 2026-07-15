@@ -3,7 +3,7 @@
 //! Two concerns:
 //!
 //! - **Reserved-word collisions.** A tes name equal to a JS reserved word is
-//!   emitted with a `$` suffix (`class` → `class$`), per `docs/compile-to-js.md`
+//!   emitted with a `$` suffix (`class` → `class$`), per `docs/reference/js-output.md`
 //!   ("JS reserved-word collisions"). Purely a backend rename.
 //! - **Dictionary mangling.** A coherent `impl Trait<Head>` becomes one shared
 //!   dictionary object named `Trait_Head` (`impl Area<Shape>` → `Area_Shape`),

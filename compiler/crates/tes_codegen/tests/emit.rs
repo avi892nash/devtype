@@ -724,7 +724,7 @@ fn qmark_lowers_to_early_return() {
 #[test]
 fn effect_do_block_is_one_thunk() {
     // Effect `do`: one outer thunk, `<-` binds run their effect, the trailing
-    // effect is run and returned (`docs/monads-and-effects.md` §3.2).
+    // effect is run and returned (`docs/guide/13-do-notation.md`, running effects).
     let js = emit(
         "Ef",
         "Ef",
@@ -986,3 +986,156 @@ fn trycatch_runs_qmark_err_lands_in_catch() {
 // (PRIM model): the kernel now lives in `compiler/std/Prim.ffi.js` and is
 // exercised behaviorally by the try/catch, `!`-panic, and Geo-firewall node
 // runs above (TesRaise / TesPanic / normalizeRaise all cross real node).
+
+// ===========================================================================
+// `for` comprehension (revision 2026-07-09) + Effect sequencing
+// ===========================================================================
+
+/// A `for` comprehension lowers to a source-mirroring `.map` and runs.
+#[test]
+fn for_comprehension_lowers_to_map_and_runs() {
+    let src = "module FC\n\
+        export function doubled(xs: Array<Int>) -> Array<Int> {\n\
+        \x20 for n in xs {\n\
+        \x20   n * 2\n\
+        \x20 }\n\
+        }\n";
+    let js = emit("FC", "FC", src);
+    // Source-mirroring `.map`; the body is defensively parenthesized.
+    assert_has(&js, "xs.map((n) =>");
+    assert_has(&js, "n * 2");
+    let driver = "import { doubled } from './FC.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.deepEqual(doubled([1, 2, 3]), [2, 4, 6]);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("FC", "FC", src, driver).contains("OK"));
+}
+
+/// `for` over effects COLLECTS an `Array<Effect<Unit>>` (runs nothing); a
+/// `|> sequenceAll` then runs them in order. Behavioral node check.
+#[test]
+fn for_over_effects_sequenced_with_sequence_all_runs() {
+    let src = "module SEQ\n\
+        import Std.Ref (Ref)\n\
+        import Std.Effect (sequenceAll)\n\
+        export function sumInto(xs: Array<Int>) -> Effect<Int> {\n\
+        \x20 do {\n\
+        \x20   let acc <- Ref.new(0)\n\
+        \x20   for x in xs {\n\
+        \x20     Ref.modify(acc, (n) => n + x)\n\
+        \x20   } |> sequenceAll\n\
+        \x20   Ref.read(acc)\n\
+        \x20 }\n\
+        }\n";
+    let js = emit("SEQ", "SEQ", src);
+    // The comprehension collects; sequenceAll runs the collection.
+    assert_has(&js, "sequenceAll(xs.map((x) =>");
+    let ref_js = "export const Ref = {\n\
+         new: (v) => () => ({ value: v }),\n\
+         read: (r) => () => r.value,\n\
+         modify: (r, f) => () => { r.value = f(r.value); },\n\
+       };\n";
+    let effect_js =
+        "export const sequenceAll = (effects) => () => { for (const e of effects) e(); };\n";
+    let driver = "import { sumInto } from './SEQ.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(sumInto([1, 2, 3, 4])(), 10);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run_with_std(
+        "SEQ",
+        "SEQ",
+        src,
+        driver,
+        &[("ref.js", ref_js), ("effect.js", effect_js)]
+    )
+    .contains("OK"));
+}
+
+// ===========================================================================
+// Bug (a): functional record update keeps the base fields
+// ===========================================================================
+
+#[test]
+fn functional_record_update_keeps_base_fields_and_runs() {
+    // `{ ..u, name: x }` types as the base record with `name` replaced (not just
+    // `{ name }`), and the emitted `{ ...u, name: x }` preserves the base fields.
+    let src = "module RU\n\
+        export type User = { id: Int, name: String }\n\
+        export function rename(u: User, x: String) -> User {\n\
+        \x20 { ..u, name: x }\n\
+        }\n\
+        export function idOf(u: User) -> Int = u.id\n";
+    let js = emit("RU", "RU", src);
+    assert_has(&js, "...u");
+    assert_has(&js, "name: x");
+    let driver = "import { rename, idOf } from './RU.js';\n\
+       import assert from 'node:assert/strict';\n\
+       const u = { id: 7, name: 'a' };\n\
+       const v = rename(u, 'b');\n\
+       assert.equal(v.id, 7);\n\
+       assert.equal(v.name, 'b');\n\
+       assert.equal(idOf(v), 7);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("RU", "RU", src, driver).contains("OK"));
+}
+
+// ===========================================================================
+// Bug (c): a prelude value used without an explicit import still emits its
+// std import (no runtime ReferenceError).
+// ===========================================================================
+
+#[test]
+fn prelude_value_without_import_emits_std_import_and_runs() {
+    // `applyTo` (a prelude value from Std.Function) is referenced with NO source
+    // import; its import must be synthesized from its owning std module so the
+    // program runs (a bare `|>` would be reassociated away by the fixity pass, so
+    // reference `applyTo` directly to keep it live to codegen).
+    let src = "module PU\n\
+        export function twice(x: Int) -> Int = x + x\n\
+        export function piped(x: Int) -> Int = applyTo(x, twice)\n";
+    let js = emit("PU", "PU", src);
+    assert_has(&js, "import { applyTo } from \"./std/function.js\";");
+    let function_js = "export const applyTo = (x, f) => f(x);\n";
+    let driver = "import { piped } from './PU.js';\n\
+       import assert from 'node:assert/strict';\n\
+       assert.equal(piped(21), 42);\n\
+       console.log('OK');\n";
+    assert!(
+        emit_and_run_with_std("PU", "PU", src, driver, &[("function.js", function_js)])
+            .contains("OK")
+    );
+}
+
+// ===========================================================================
+// Bug (d): an Effect-returning function with a plain-block body RUNS its
+// trailing effect (both the do-form and the plain-block form).
+// ===========================================================================
+
+#[test]
+fn effect_plain_block_body_runs_trailing_effect() {
+    // `function main() -> Effect<Unit> { println(msg) }` — the trailing effect
+    // is the program: it must be RUN when the thunk is forced, not just built.
+    let src = "module EB\n\
+        export function viaBlock(s: String) -> Effect<Unit> {\n\
+        \x20 println(s)\n\
+        }\n\
+        export function viaDo(s: String) -> Effect<Unit> {\n\
+        \x20 do {\n\
+        \x20   println(s)\n\
+        \x20 }\n\
+        }\n";
+    let js = emit("EB", "EB", src);
+    // The plain-block form must call the trailing effect thunk (not leave it un-run).
+    assert_has(&js, "return println(s)();");
+    let driver = "import { viaBlock, viaDo } from './EB.js';\n\
+       import assert from 'node:assert/strict';\n\
+       let seen = [];\n\
+       const orig = console.log;\n\
+       console.log = (x) => seen.push(x);\n\
+       viaBlock('a')();\n\
+       viaDo('b')();\n\
+       console.log = orig;\n\
+       assert.deepEqual(seen, ['a', 'b']);\n\
+       console.log('OK');\n";
+    assert!(emit_and_run("EB", "EB", src, driver).contains("OK"));
+}

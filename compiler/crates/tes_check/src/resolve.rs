@@ -62,6 +62,13 @@ pub enum DefKind {
     Type,
     /// A trait (also a type, but tracked distinctly for impls/bounds).
     Trait,
+    /// A trait *method* name, bound in the value namespace of the trait's
+    /// module (exported with the trait, importable like any value). Trait
+    /// methods are ordinary free functions from the caller's perspective —
+    /// using one requires it in scope (declared locally or imported); there is
+    /// no global by-name fallback. The checker types a `Method` reference
+    /// permissively (the call routes through the instance dictionary).
+    Method,
     /// A module (a file primary or a block) — namespace-import target.
     Module,
 }
@@ -271,9 +278,20 @@ impl<'a> Resolver<'a> {
                     self.decl_value[mid.0 as usize].insert(v.name, vd);
                 }
             }
-            DeclKind::Trait { name, .. } => {
+            DeclKind::Trait { name, items, .. } => {
                 let d = self.new_def(mid, *name, DefKind::Trait, exported, decl.span);
                 self.decl_type[mid.0 as usize].insert(*name, d);
+                // Each method name binds in the VALUE namespace of the trait's
+                // module (exported with the trait), so trait methods resolve
+                // like ordinary functions — locally, or via an explicit import.
+                // (`pure` is a keyword expression, never a bare identifier, so
+                // only `Ident` method names need a value binding.)
+                for it in items {
+                    if let MethodName::Ident(n) = it.name {
+                        let md = self.new_def(mid, n, DefKind::Method, exported, it.span);
+                        self.decl_value[mid.0 as usize].insert(n, md);
+                    }
+                }
             }
             DeclKind::Foreign(fd) => match fd {
                 ForeignDecl::Fn { name, .. } | ForeignDecl::Let { name, .. } => {
@@ -1293,6 +1311,10 @@ fn push_children(kind: &ExprKind, stack: &mut Vec<ExprId>) {
             }
             stack.push(*trailing);
         }
+        ExprKind::For { iter, body, .. } => {
+            stack.push(*iter);
+            push_block(body, stack);
+        }
         ExprKind::TryCatch {
             try_block,
             catch_block,
@@ -1319,10 +1341,6 @@ fn push_block(b: &Block, stack: &mut Vec<ExprId>) {
 fn push_stmt(s: &Stmt, stack: &mut Vec<ExprId>) {
     match s {
         Stmt::Let { value, .. } => stack.push(*value),
-        Stmt::For { iter, body, .. } => {
-            stack.push(*iter);
-            push_block(body, stack);
-        }
         Stmt::Return { value, .. } => {
             if let Some(v) = value {
                 stack.push(*v);
@@ -1336,10 +1354,6 @@ fn push_stmt(s: &Stmt, stack: &mut Vec<ExprId>) {
 fn push_do_stmt(s: &DoStmt, stack: &mut Vec<ExprId>) {
     match s {
         DoStmt::Bind { value, .. } | DoStmt::Let { value, .. } => stack.push(*value),
-        DoStmt::For { iter, body, .. } => {
-            stack.push(*iter);
-            push_block(body, stack);
-        }
         DoStmt::Expr(e) => stack.push(*e),
     }
 }

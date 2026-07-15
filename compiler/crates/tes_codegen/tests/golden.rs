@@ -324,6 +324,13 @@ fn write_support(dir: &Path) {
          };\n",
     )
     .unwrap();
+    // Std.Effect sequencing helper used by totalAreaViaRef's `for … |> sequenceAll`.
+    std::fs::write(
+        dir.join("std/effect.js"),
+        "export const sequenceAll = (effects) => () => { for (const e of effects) e(); };\n\
+         export const traverseAll_ = (xs, f) => () => { for (const x of xs) f(x)(); };\n",
+    )
+    .unwrap();
     // Showcase companion (jsonParse + fetchRemote), matching examples/showcase.ffi.js.
     std::fs::write(
         dir.join("Showcase.ffi.js"),

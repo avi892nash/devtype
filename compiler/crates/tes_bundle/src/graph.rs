@@ -1,4 +1,4 @@
-//! The deterministic chunk graph (`docs/modules-and-bundling.md` §f).
+//! The deterministic chunk graph (`docs/reference/bundling.md`, the chunk graph).
 //!
 //! Inputs: the static first-party module graph (edges from the sidecar's
 //! runtime `import`/re-export edges) plus the split points (`import(P)` sites).

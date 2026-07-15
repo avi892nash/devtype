@@ -96,6 +96,20 @@ fn print_record_and_ctor() {
 }
 
 #[test]
+fn print_for_comprehension() {
+    // `for` is a pure comprehension expression (revision 2026-07-09): it prints
+    // as `for pat in iter { body }` and round-trips structurally.
+    let src = "for n in xs {\n  n * 2\n}";
+    let (printed, s1, s2) = print_and_reparse_expr(src);
+    assert_eq!(s1, s2, "printed:\n{printed}");
+    assert!(printed.contains("for n in xs {"), "{printed}");
+    assert!(printed.contains("n * 2"), "{printed}");
+    // As an operand of a pipe it stays a primary and round-trips too.
+    let (_p, a, b) = print_and_reparse_expr("for n in xs {\n  f(n)\n} |> sequenceAll");
+    assert_eq!(a, b);
+}
+
+#[test]
 fn print_match() {
     let src = "match x {\n  Some(y) => y,\n  None => 0,\n}";
     let (printed, s1, s2) = print_and_reparse_expr(src);

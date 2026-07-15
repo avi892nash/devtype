@@ -1,7 +1,7 @@
 //! `tes_codegen` — JavaScript emission from the checked tree (M7).
 //!
 //! Lowers checked tes modules to readable, dependency-free ES modules per
-//! `docs/compile-to-js.md`. Slice A covered the effect-free core; slice B adds
+//! `docs/reference/js-output.md`. Slice A covered the effect-free core; slice B adds
 //! the EFFECT lowerings — `do` blocks (the four flat forms + the user-monad
 //! dictionary chain), `?` propagation, the `throws`/`try` fences, the `async`
 //! calling convention, foreign normalization glue, and trait-dictionary

@@ -88,7 +88,7 @@ pub struct CompanionInputs<'a> {
     pub sibling_module_basenames: &'a [String],
     /// Export names allowed to be "extra" without warning — the kernel
     /// infrastructure allowlist supplied for `Std.Prim` (see
-    /// `docs/foreign-functions.md` §"extra exports").
+    /// `docs/guide/16-ffi.md` §"extra exports").
     pub infra_allow: &'a [String],
     pub config: &'a VerifyConfig,
     /// Fallback span (a module-level location) for file-level diagnostics such

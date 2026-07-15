@@ -283,6 +283,34 @@ fn record_spread() {
     );
 }
 
+#[test]
+fn for_comprehension_is_expression() {
+    // `for pat in iter { body }` is a PrimaryExpr (revision 2026-07-09).
+    assert_eq!(
+        expr_shape("for n in xs { n * 2 }"),
+        "(for (bind n) in (id xs) (block (result (* (id n) (int 2)))))"
+    );
+}
+
+#[test]
+fn for_header_upper_brace_is_block() {
+    // Like `if`/`match`, the `for` header forbids bare record construction: the
+    // `{` after the iterable opens the body block, not a `State { }` literal.
+    assert_eq!(
+        expr_shape("for x in State { }"),
+        "(for (bind x) in (ctor State) (block))"
+    );
+}
+
+#[test]
+fn for_header_record_reallowed_in_parens() {
+    // Parenthesizing re-allows construction in the header, exactly like `if`.
+    assert_eq!(
+        expr_shape("for x in (User { id }) { }"),
+        "(for (bind x) in (paren (record :ctor User (id :shorthand))) (block))"
+    );
+}
+
 // ==========================================================================
 // try / await shapes
 // ==========================================================================
@@ -316,6 +344,8 @@ fn try_operand_in_parens_is_parse_error() {
 
 #[test]
 fn do_block_binds_for_trailing() {
+    // A `for` comprehension is now an ordinary expression; inside a do block it
+    // is a plain expression statement (`(expr (for …))`), not a special spine.
     let s = expr_shape(
         "do {\n  let a <- first(xs)\n  let b = g(a)\n  for x in xs {\n    h(x)\n  }\n  pure(a)\n}",
     );
@@ -323,7 +353,7 @@ fn do_block_binds_for_trailing() {
         s,
         "(do (bind (bind a) <- (call (id first) (id xs))) \
 (let (bind b) = (call (id g) (id a))) \
-(for (bind x) in (id xs) (block (result (call (id h) (id x))))) \
+(expr (for (bind x) in (id xs) (block (result (call (id h) (id x)))))) \
 (result (pure (id a))))"
     );
 }

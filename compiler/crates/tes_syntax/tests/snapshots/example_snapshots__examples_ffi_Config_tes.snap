@@ -16,6 +16,13 @@ RParen
 Import      [NL,SOL]
 Upper      Std
 Dot       
+Upper      Json
+LParen    
+Ident      decode
+RParen    
+Import      [NL,SOL]
+Upper      Std
+Dot       
 Upper      Unknown
 LParen    
 Upper      Unknown

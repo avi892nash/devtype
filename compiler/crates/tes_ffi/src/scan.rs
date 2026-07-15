@@ -3,7 +3,7 @@
 //! It never builds an AST or evaluates anything. It classifies each top-level
 //! statement, extracts the export set (with kind / arity / async), classifies
 //! imports, and lints the top level for the tree-shaking theorem
-//! (`docs/foreign-functions.md` §3).
+//! (`docs/guide/16-ffi.md`, companion shape).
 //!
 //! ## What the scanner deliberately does NOT handle (limitations)
 //! - It does not type-check or evaluate; purity is a *token-shape* judgment.

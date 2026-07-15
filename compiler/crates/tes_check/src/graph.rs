@@ -11,7 +11,7 @@
 //! header, and index modules by their declared path. This is a documented M3
 //! choice — it subsumes the path-based lookup (a conventionally-named file is
 //! found the same way) and is required for the examples to resolve. See
-//! `docs/modules-and-bundling.md` §h (resolution order) and the `ModuleBlock`
+//! `docs/reference/bundling.md`, resolution order and the `ModuleBlock`
 //! grammar block (block probing).
 //!
 //! **Module blocks** (`module Upper { .. }`) are real modules: a block named

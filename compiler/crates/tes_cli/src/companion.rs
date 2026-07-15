@@ -1,5 +1,5 @@
 //! The FFI companion **fingerprint** that feeds a module's cache key
-//! (`docs/modules-and-bundling.md` §j, `docs/foreign-functions.md` §8).
+//! (`docs/reference/cli.md`, the cache; `docs/guide/16-ffi.md`, companion discovery).
 //!
 //! For a module `M` with a sibling `M.ffi.js`, `check(M)` additionally keys on a
 //! hash over the companion's scanned export *shape* ([`tes_ffi::FfiScan::digest`]),

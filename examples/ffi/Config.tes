@@ -1,7 +1,7 @@
 module App.Config
 // ---------------------------------------------------------------
 // Data of unknown shape: JSON.parse output crosses as the opaque
-// `Unknown` — the sanctioned crossing (docs/foreign-functions.md §4).
+// `Unknown` — the sanctioned crossing (docs/guide/16-ffi.md, the Unknown crossing).
 // Declaring `foreign function parse(s: String) -> AppConfig throws JsError`
 // instead would be an OVER-TRUSTING signature: dev assertions
 // evaporate in release, and bad server data becomes undefined
@@ -10,6 +10,7 @@ module App.Config
 // ---------------------------------------------------------------
 
 import Std.Except (Except)
+import Std.Json (decode)
 import Std.Unknown (Unknown, DecodeError)
 
 foreign function parseJsonRaw(s: String) -> Unknown throws JsError   // implemented in Config.ffi.js

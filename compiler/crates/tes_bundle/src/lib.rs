@@ -1,5 +1,5 @@
 //! `tes_bundle` — chunking, tree-shaking, path materialization, the runtime
-//! loader, and the build manifest (`M9`, `docs/modules-and-bundling.md`).
+//! loader, and the build manifest (`M9`, `docs/reference/bundling.md`).
 //!
 //! The bundler is **firewalled** from type-checking (§j): it consumes the
 //! already-validated per-module JS ([`tes_codegen::emit_project`]) plus the

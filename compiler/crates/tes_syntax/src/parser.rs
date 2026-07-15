@@ -1278,6 +1278,7 @@ impl<'a> Parser<'a> {
             TokenKind::If => self.parse_if_expr(),
             TokenKind::Match => self.parse_match_expr(),
             TokenKind::Do => self.parse_do_expr(),
+            TokenKind::For => self.parse_for_expr(),
             TokenKind::Pure => self.parse_pure_expr(),
             TokenKind::Try => self.parse_try_expr(),
             TokenKind::Await => {
@@ -1683,7 +1684,6 @@ impl<'a> Parser<'a> {
     /// Parse one do-block item. Dispatch (grammar note):
     /// - `let Pattern <- Expr` (bind) vs `let Pattern = Expr` (pure let):
     ///   decided at the `<-`/`=` token after the pattern;
-    /// - `for` => ForStmt;
     /// - otherwise an expression, which becomes either a statement (if followed
     ///   by more) or the trailing result. We treat an expression as trailing
     ///   iff the next token after it closes the block (`}`); else it is an
@@ -1706,15 +1706,6 @@ impl<'a> Parser<'a> {
                 } else {
                     Err(self.err_here("expected `<-` or `=` in do-block let"))
                 }
-            }
-            TokenKind::For => {
-                let (pat, iter, body, span) = self.parse_for_common()?;
-                Ok(DoItem::Stmt(DoStmt::For {
-                    pat,
-                    iter,
-                    body,
-                    span,
-                }))
             }
             _ => {
                 let e = self.parse_expr()?;
@@ -2075,15 +2066,6 @@ impl<'a> Parser<'a> {
                     span,
                 }))
             }
-            TokenKind::For => {
-                let (pat, iter, body, span) = self.parse_for_common()?;
-                Ok(StmtItem::Stmt(Stmt::For {
-                    pat,
-                    iter,
-                    body,
-                    span,
-                }))
-            }
             TokenKind::Return => {
                 let start = self.bump().span;
                 let value = if self.at_terminator() {
@@ -2110,16 +2092,21 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// grammar `ForStmt = "for" Pattern "in" Expr Block`. The iterable is
-    /// parsed in `no_struct_literal` mode (header rule).
-    fn parse_for_common(&mut self) -> PResult<(PatId, ExprId, Block, Span)> {
+    /// grammar `ForExpr = "for" Pattern "in" Expr Block` — a pure comprehension
+    /// (revision 2026-07-09). The iterable is parsed in `no_struct_literal` mode
+    /// (the header rule: a following `{` opens the body block, so record
+    /// construction in the header must be parenthesized, exactly like `if`).
+    fn parse_for_expr(&mut self) -> PResult<ExprId> {
         let start = self.expect(TokenKind::For, "`for`")?.span;
         let pat = self.parse_pattern()?;
-        self.expect(TokenKind::In, "`in` in for-loop")?;
+        self.expect(TokenKind::In, "`in` in for comprehension")?;
         let iter = self.parse_header_expr()?;
         let body = self.parse_block()?;
         let span = start.to(body.span);
-        Ok((pat, iter, body, span))
+        Ok(self.ast.push_expr(Expr {
+            kind: ExprKind::For { pat, iter, body },
+            span,
+        }))
     }
 
     // ------------------------------------------------------------------

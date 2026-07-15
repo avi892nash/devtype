@@ -56,7 +56,7 @@ use tes_check::{
 use tes_syntax::ast::{DeclKind, PathSeg};
 use tes_types::interface_hash;
 
-use crate::cache::{Cache, CachedDiag, DiagCache, IndexRec, Object, COMPILER_VERSION};
+use crate::cache::{Cache, CachedDiag, DiagCache, IndexRec, Object, BUILD_ID};
 use crate::companion;
 use crate::render::{self, DiagEntry};
 
@@ -546,6 +546,7 @@ fn compute_keys(analysis: &Analysis, cfg: &Config, interner: &Interner) -> Vec<M
             .par_iter()
             .flat_map(|&i| {
                 let mk = build_key(
+                    crate::cache::BUILD_ID,
                     &graph.modules[i].path,
                     &file_hashes[graph.modules[i].file],
                     &tei_hash[i],
@@ -575,6 +576,7 @@ fn compute_keys(analysis: &Analysis, cfg: &Config, interner: &Interner) -> Vec<M
     for i in 0..n {
         if !done.contains(&i) {
             let mk = build_key(
+                crate::cache::BUILD_ID,
                 &graph.modules[i].path,
                 &file_hashes[graph.modules[i].file],
                 &tei_hash[i],
@@ -592,9 +594,13 @@ fn compute_keys(analysis: &Analysis, cfg: &Config, interner: &Interner) -> Vec<M
     (0..n).map(|i| map.remove(&i).unwrap()).collect()
 }
 
-/// Compute one module's cache key per the spec formula.
+/// Compute one module's cache key per the spec formula. `build_id` is the
+/// compiler's build identity ([`crate::cache::BUILD_ID`] in production; a
+/// parameter so tests can prove key separation between builds): folding it in
+/// guarantees a rebuilt compiler never HITs on a previous build's artifacts.
 #[allow(clippy::too_many_arguments)]
 fn build_key(
+    build_id: &str,
     path: &str,
     source_hash: &str,
     tei_hash: &str,
@@ -614,7 +620,7 @@ fn build_key(
     let mut h = blake3::Hasher::new();
     h.update(b"tes-cache-key-v");
     h.update(&crate::cache::CACHE_FORMAT_VERSION.to_le_bytes());
-    h.update(COMPILER_VERSION.as_bytes());
+    h.update(build_id.as_bytes());
     h.update(b"\0src\0");
     h.update(source_hash.as_bytes());
     // Sorted (BTreeMap iterates sorted) direct-import .tei hashes.
@@ -772,7 +778,7 @@ fn combined_key(keys: &[ModuleKey], cfg: &Config) -> String {
     pairs.sort();
     let mut h = blake3::Hasher::new();
     h.update(b"tes-combined-v1\0");
-    h.update(COMPILER_VERSION.as_bytes());
+    h.update(BUILD_ID.as_bytes());
     for (p, k) in pairs {
         h.update(p.as_bytes());
         h.update(b"=");
@@ -794,4 +800,40 @@ fn combined_key(keys: &[ModuleKey], cfg: &Config) -> String {
         h.update(s.as_bytes());
     }
     h.finalize().to_hex().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_with_build_id(build_id: &str) -> String {
+        let index_of: BTreeMap<&str, usize> = BTreeMap::new();
+        build_key(
+            build_id,
+            "M",
+            "srchash",
+            "teihash",
+            "module M",
+            &[],
+            &index_of,
+            &[],
+            &None,
+        )
+        .key
+    }
+
+    /// The compiler's build identity is folded into every cache key: two builds
+    /// with different ids must never share a key for identical sources — this is
+    /// what prevents a rebuilt compiler from serving a previous build's stale JS.
+    #[test]
+    fn cache_key_changes_with_build_id() {
+        let a = key_with_build_id("commit-aaaa");
+        let b = key_with_build_id("commit-aaaa-dirty-123456789");
+        assert_ne!(
+            a, b,
+            "identical sources under different build ids must produce different cache keys"
+        );
+        // Same build id (and same inputs) stays deterministic.
+        assert_eq!(a, key_with_build_id("commit-aaaa"));
+    }
 }

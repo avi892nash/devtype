@@ -206,7 +206,7 @@ pub struct InstanceRow {
     /// occupies in the head — `impl<A: Eq> Eq<Option<A>>` → `[[Eq]]`. Positions
     /// with no bound (`_` holes, concrete arguments, non-generic derived types)
     /// hold `[]`, i.e. add no constraint — so a nominal instance (`Monad`, a
-    /// user trait) resolves unconditionally. (`docs/type-system-and-errors.md`
+    /// user trait) resolves unconditionally. (`docs/guide/05-traits-and-impls.md`
     /// derive §, grammar `DeriveDecl`.)
     pub auto_bounds: Vec<Vec<DefId>>,
 }
@@ -367,7 +367,7 @@ struct BodyJob {
     generics: Vec<GenericInfo>,
     ret: Ty,
     body: ExprId,
-    /// The body's declared `async` color (`docs/monads-and-effects.md` §5).
+    /// The body's declared `async` color (`docs/guide/12-async.md`, async values are Promise-typed).
     is_async: bool,
     /// The body's declared `throws E` color, if any (§3.4).
     throws: Option<Ty>,
@@ -485,7 +485,10 @@ impl<'a> TypeCk<'a> {
                 DefKind::Value => {
                     self.value_def.insert((d.module, d.name), id);
                 }
-                DefKind::Module => {}
+                // Method defs are resolution-only bindings (they gate bare
+                // trait-method names); they are not value defs for signature
+                // lookup — calls route through the instance dictionary.
+                DefKind::Method | DefKind::Module => {}
             }
         }
     }
@@ -1434,7 +1437,7 @@ impl<'a> TypeCk<'a> {
         }
         let key_head = self.expand_alias_head(head);
         // Auto-bounds: every type parameter of the derived type gets the derived
-        // trait as a bound (`docs/type-system-and-errors.md` derive §: "auto-add
+        // trait as a bound (`docs/guide/05-traits-and-impls.md` derive §: "auto-add
         // bounds per parameter" — `derive impl Encode<Pair>` over `Pair<A, B>`
         // generates `impl<A: Encode, B: Encode> Encode<Pair<A, B>>`). This is the
         // literal per-parameter rule the spec states (no phantom-usage carve-out).
@@ -1984,27 +1987,14 @@ impl<'a> TypeCk<'a> {
     ) -> (Vec<(ModuleId, Diagnostic)>, crate::hir::TypedProject) {
         use crate::body::{BodyChecker, BodyCx};
 
-        // UFCS / method-resolution indices.
-        let mut fns_by_name: HashMap<Symbol, Vec<DefId>> = HashMap::new();
+        // Method-resolution index + per-module `Module` DefId.
         let mut module_def: HashMap<ModuleId, DefId> = HashMap::new();
         for (i, d) in self.analysis.resolved.defs.iter().enumerate() {
             let id = DefId(i as u32);
             if matches!(d.kind, DefKind::Module) {
                 module_def.entry(d.module).or_insert(id);
             }
-            if matches!(self.sigs.get(&id), Some(Signature::Fn(_))) {
-                fns_by_name.entry(d.name).or_default().push(id);
-            }
         }
-        let mut methods_by_name: HashMap<Symbol, Vec<(DefId, usize)>> = HashMap::new();
-        for (id, sig) in &self.sigs {
-            if let Signature::Trait(tsig) = sig {
-                for (idx, it) in tsig.items.iter().enumerate() {
-                    methods_by_name.entry(it.name).or_default().push((*id, idx));
-                }
-            }
-        }
-
         let cx = BodyCx {
             analysis: self.analysis,
             interner: self.interner,
@@ -2016,8 +2006,6 @@ impl<'a> TypeCk<'a> {
             aliases: &self.aliases,
             module_of: &self.module_of,
             names,
-            fns_by_name,
-            methods_by_name,
             module_def,
         };
 

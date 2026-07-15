@@ -12,3 +12,14 @@ export foreign function run<T>(e: Effect<T>) -> T
 // compiler; these are the foreign hooks `impl Monad<Effect<_>>` delegates to).
 export foreign function effectPure<A>(x: A) -> Effect<A>
 export foreign function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
+
+// Sequencing an array of effects. A `for` comprehension over effects COLLECTS
+// them (`Array<Effect<Unit>>`) and runs nothing; these turn the collection into
+// one effect that runs each in order (the analogue of `sequence_`/`traverse_`).
+//
+// `sequenceAll` runs an already-built array of effects.
+export foreign function sequenceAll(effects: Array<Effect<Unit>>) -> Effect<Unit>
+
+// `traverseAll_` is the fused map-and-sequence form: it applies `f` to each
+// element and runs the resulting effects in order (no intermediate array).
+export foreign function traverseAll_<A>(xs: Array<A>, f: (A) -> Effect<Unit>) -> Effect<Unit>

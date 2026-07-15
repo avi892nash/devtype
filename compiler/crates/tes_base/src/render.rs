@@ -1,7 +1,7 @@
 //! Rustc-style plain-text rendering of [`Diagnostic`]s.
 //!
 //! The output format mirrors the diagnostic examples in
-//! `docs/foreign-functions.md`:
+//! `docs/guide/16-ffi.md`:
 //!
 //! ```text
 //! error[E-FFI-MISSING]: foreign member `currentPosition` has no implementation in companion file

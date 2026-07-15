@@ -101,7 +101,7 @@ fn parse_ffi_config(raw: Option<&Value>, warnings: &mut Vec<ConfigWarning>) -> F
     cfg
 }
 
-/// The typed `tes.json` `ffi` block (`docs/foreign-functions.md` §8).
+/// The typed `tes.json` `ffi` block (`docs/guide/16-ffi.md`, companion discovery).
 #[derive(Debug, Clone)]
 pub struct FfiConfig {
     /// `devAssertions` — emit the §7 boundary wrappers (emit key only).

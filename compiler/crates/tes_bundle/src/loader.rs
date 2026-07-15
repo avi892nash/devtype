@@ -1,5 +1,5 @@
 //! The runtime chunk loader (`runtime.js`) — the one always-emitted bundler
-//! asset (`docs/modules-and-bundling.md` §i).
+//! asset (`docs/reference/bundling.md`, the chunk loader).
 //!
 //! It is **not** a package dependency and **not** the dissolved `@tes/runtime`
 //! helper (PRIM model): runtime behaviours live in std module companions. The

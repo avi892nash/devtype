@@ -31,6 +31,7 @@ export function isOrigin(p: Point) -> Bool =
 const EFFECTS: &str = r#"module Play.Effects
 
 import Std.Number (parseInt)
+import Std.Option (okOr)
 
 // `?` propagates failure in the Result channel; `okOr` turns an Option
 // into a Result so it can be propagated (piped in with `|>`).

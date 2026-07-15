@@ -1,4 +1,4 @@
-//! Per-module ES-module emission from the typed HIR (`docs/compile-to-js.md`).
+//! Per-module ES-module emission from the typed HIR (`docs/reference/js-output.md`).
 //!
 //! Slice A emitted the effect-free core (module shell, functions, records,
 //! enums + `match`, literals + interpolation, lambdas, operators, `!` unwrap,
@@ -209,18 +209,37 @@ impl<'a> Emitter<'a> {
             .insert(name.to_string());
     }
 
-    /// The `./std/<mod>.js` specifier the current module would be imported by
-    /// (its own mirror path), used to suppress a prim self-import.
-    fn cur_module_specifier(&self) -> String {
+    /// The `./std/<mod>.js` mirror specifier for a module (segments lowercased,
+    /// joined by `/`) — the same root-relative form as [`Self::mirror_path`].
+    fn module_specifier(&self, mid: ModuleId) -> String {
         let segs: Vec<String> = self
             .a
             .graph
-            .module(self.cur_mid())
+            .module(mid)
             .path
             .split('.')
             .map(|s| s.to_lowercase())
             .collect();
         format!("./{}.js", segs.join("/"))
+    }
+
+    /// The specifier the current module would be imported by (its own mirror
+    /// path), used to suppress a self-import.
+    fn cur_module_specifier(&self) -> String {
+        self.module_specifier(self.cur_mid())
+    }
+
+    /// Whether the current module has a source `import` that binds `name` (by its
+    /// original exported name or a namespace alias). Prelude values ride in with
+    /// no source import, so a cross-module value reference that is NOT source-
+    /// imported must have its import synthesized (see [`Self::value_name`]).
+    fn name_source_imported(&self, name: &str) -> bool {
+        let file = self.a.graph.file_of(self.cur_mid());
+        file.imports.iter().any(|imp| match &imp.tail {
+            Some(ImportTail::Items(items)) => items.iter().any(|it| self.sym(it.name) == name),
+            Some(ImportTail::Alias(sym)) => self.sym(*sym) == name,
+            None => false,
+        })
     }
 
     /// The module a def belongs to.
@@ -464,7 +483,7 @@ impl<'a> Emitter<'a> {
         }
 
         // Foreign members are grouped into one companion `import` line (per
-        // module, `docs/foreign-functions.md`); colored/async members import
+        // module, `docs/guide/16-ffi.md`); colored/async members import
         // their RAW binding aliased `__ffi_<name>` and get a firewall wrapper.
         // Computed after the body so "used" reflects real references. Static
         // named imports likewise key off what the body referenced (M3's
@@ -478,7 +497,7 @@ impl<'a> Emitter<'a> {
         // -> Unit { }`) emits with ZERO imports — there is no runtime line.
         let mut out = String::new();
         out.push_str(&format!(
-            "// Generated from module {} by tes_codegen (M7).\n",
+            "// Generated from module {} by tes.\n",
             self.a.graph.module(mid).path
         ));
         let extra = self.extra_imports.borrow();
@@ -912,7 +931,7 @@ impl<'a> Emitter<'a> {
                 if effect_ret && !self.body_is_effect_do(s, f.body) {
                     // A plain `Effect`-typed body (no `do`) is thunk-wrapped so
                     // its setup stays lazy; the trailing effect value is the
-                    // program (`docs/monads-and-effects.md` §3.2).
+                    // program (`docs/guide/13-do-notation.md`, running effects).
                     self.emit_plain_effect_body(s, f.body, &mut lines);
                 } else {
                     self.emit_fn_body(s, f.body, &mut lines);
@@ -950,7 +969,11 @@ impl<'a> Emitter<'a> {
 
     /// Emit a plain `Effect`-typed function body as `return () => { … }`: the
     /// leading pure statements run per-invocation of the thunk, and the trailing
-    /// effect value is evaluated for the program it denotes.
+    /// effect value is the program — it must be RUN and RETURNED, exactly as the
+    /// `do`-form's trailing effect is (`effect_run` calls the thunk; a `pure(x)`
+    /// yields its bare value). Emitting the trailing value un-run (`{v};`) would
+    /// build but never perform the effect — the `println` in
+    /// `function main() -> Effect<Unit> { println("hi") }` would never fire.
     fn emit_plain_effect_body(&self, s: Src, body: ExprId, out: &mut Vec<String>) {
         push(out, 1, "return () => {");
         match &s.ast.expr(body).kind {
@@ -959,13 +982,13 @@ impl<'a> Emitter<'a> {
                     self.emit_stmt(s, st, out, 2);
                 }
                 if let Some(t) = b.trailing {
-                    let v = self.lower_val(s, t, out, 2);
-                    push(out, 2, &format!("{v};"));
+                    let run = self.effect_run(s, t, out, 2);
+                    push(out, 2, &format!("return {run};"));
                 }
             }
             _ => {
-                let v = self.lower_val(s, body, out, 2);
-                push(out, 2, &format!("{v};"));
+                let run = self.effect_run(s, body, out, 2);
+                push(out, 2, &format!("return {run};"));
             }
         }
         push(out, 1, "};");
@@ -1064,8 +1087,8 @@ impl<'a> Emitter<'a> {
     // ---- foreign members -----------------------------------------------
 
     /// Whether a foreign member is `throws`-colored or `async` — i.e. needs a
-    /// generated normalization firewall (`docs/foreign-functions.md`,
-    /// `docs/monads-and-effects.md` §4).
+    /// generated normalization firewall (`docs/guide/16-ffi.md`,
+    /// `docs/guide/13-do-notation.md`, colored foreign calls).
     fn foreign_colored(fd: &ForeignDecl) -> bool {
         matches!(
             fd,
@@ -1266,18 +1289,6 @@ impl<'a> Emitter<'a> {
                     None => push(out, ind, &format!("{v};")),
                 }
             }
-            Stmt::For {
-                pat, iter, body, ..
-            } => {
-                let bind = self.pat_binding(s, *pat).unwrap_or_else(|| "_".into());
-                push(
-                    out,
-                    ind,
-                    &format!("for (const {bind} of {}) {{", self.expr(s, *iter)),
-                );
-                self.emit_block_effect(s, body, out, ind + 1);
-                push(out, ind, "}");
-            }
             Stmt::Return { value, .. } => match value {
                 Some(v) => {
                     let x = self.lower_val(s, *v, out, ind);
@@ -1289,16 +1300,6 @@ impl<'a> Emitter<'a> {
                 let x = self.lower_val(s, *e, out, ind);
                 push(out, ind, &format!("{x};"));
             }
-        }
-    }
-
-    /// Emit a block's statements + trailing as effect statements (no return).
-    fn emit_block_effect(&self, s: Src, b: &Block, out: &mut Vec<String>, ind: usize) {
-        for st in &b.stmts {
-            self.emit_stmt(s, st, out, ind);
-        }
-        if let Some(t) = b.trailing {
-            push(out, ind, &format!("{};", self.expr(s, t)));
         }
     }
 
@@ -1711,6 +1712,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 format!("({}) => {}", ps.join(", "), self.expr(s, *body))
             }
+            ExprKind::For { pat, iter, body } => self.for_expr(s, *pat, *iter, body),
             ExprKind::Unwrap(inner) => self.unwrap(s, e, *inner),
             // ---- effect constructs in expression position ------------------
             // These may need preamble statements; emit them into a local buffer
@@ -1813,6 +1815,21 @@ impl<'a> Emitter<'a> {
             // imports, same-module ones mark a foreign member live. (A
             // same-module name can never collide with an imported item's name.)
             self.referenced_defs.borrow_mut().insert(name.clone());
+            // A prelude value resolves cross-module with NO source `import`, so
+            // `emit_imports` (which walks only source import edges) would omit
+            // it → a runtime `ReferenceError`. The emitter knows the owning
+            // module, so synthesize the import from its mirror here.
+            let dmod = self.def_module(d);
+            if dmod != self.cur_mid() && !self.name_source_imported(&name) {
+                let spec = self.module_specifier(dmod);
+                if spec != self.cur_module_specifier() {
+                    self.extra_imports
+                        .borrow_mut()
+                        .entry(spec)
+                        .or_default()
+                        .insert(name.clone());
+                }
+            }
         }
         js_ident(&name)
     }
@@ -2415,7 +2432,7 @@ impl<'a> Emitter<'a> {
 
     /// `import(A.B)` — the `Promise<Result<Module, ImportError>>` adapter over
     /// native `import()` routed through the bundler's shared `__tesImport`
-    /// loader (`docs/modules-and-bundling.md` §e, §i). The loader takes the
+    /// loader (`docs/reference/bundling.md`, code splitting and the loader). The loader takes the
     /// site's literal-specifier thunk, an identity projection (`m.member` lowers
     /// to `ns.member`, so members stay shakeable across the async split), and
     /// per-site `opts`. The root-relative `import("./…")` specifier is rewritten
@@ -2509,8 +2526,8 @@ impl<'a> Emitter<'a> {
     }
 
     /// Effect `do`: one thunk body — `<-` binds run their effect (`e()`), pure
-    /// `let`s and `for` spines defer into the thunk, the trailing effect is run
-    /// and returned (Unit erasure keeps `undefined`).
+    /// `let`s defer into the thunk, the trailing effect is run and returned
+    /// (Unit erasure keeps `undefined`).
     fn emit_effect_do(
         &self,
         s: Src,
@@ -2535,15 +2552,6 @@ impl<'a> Emitter<'a> {
                         None => push(out, ind, &format!("{v};")),
                     }
                 }
-                DoStmt::For {
-                    pat, iter, body, ..
-                } => {
-                    let bind = self.pat_binding(s, *pat).unwrap_or_else(|| "_".into());
-                    let it = self.expr(s, *iter);
-                    push(out, ind, &format!("for (const {bind} of {it}) {{"));
-                    self.emit_effect_block(s, body, out, ind + 1);
-                    push(out, ind, "}");
-                }
                 DoStmt::Expr(e) => {
                     let run = self.effect_run(s, *e, out, ind);
                     push(out, ind, &format!("{run};"));
@@ -2554,31 +2562,6 @@ impl<'a> Emitter<'a> {
         // the bare value; a Unit-typed effect still returns `undefined`).
         let run = self.effect_run(s, trailing, out, ind);
         push(out, ind, &format!("return {run};"));
-    }
-
-    /// Statements inside an Effect `for` spine: each effect runs, pure `let`s
-    /// bind, no value is returned.
-    fn emit_effect_block(&self, s: Src, b: &Block, out: &mut Vec<String>, ind: usize) {
-        for st in &b.stmts {
-            match st {
-                Stmt::Let { pat, value, .. } => {
-                    let v = self.lower_val(s, *value, out, ind);
-                    match self.pat_binding(s, *pat) {
-                        Some(bind) => push(out, ind, &format!("const {bind} = {v};")),
-                        None => push(out, ind, &format!("{v};")),
-                    }
-                }
-                Stmt::Expr(e) => {
-                    let run = self.effect_run(s, *e, out, ind);
-                    push(out, ind, &format!("{run};"));
-                }
-                other => self.emit_stmt(s, other, out, ind),
-            }
-        }
-        if let Some(t) = b.trailing {
-            let run = self.effect_run(s, t, out, ind);
-            push(out, ind, &format!("{run};"));
-        }
     }
 
     /// Lower an operand in an Effect run position: a `pure(x)` is its bare value
@@ -2620,15 +2603,6 @@ impl<'a> Emitter<'a> {
                         Some(b) => push(out, ind, &format!("const {b} = {v};")),
                         None => push(out, ind, &format!("{v};")),
                     }
-                }
-                DoStmt::For {
-                    pat, iter, body, ..
-                } => {
-                    let bind = self.pat_binding(s, *pat).unwrap_or_else(|| "_".into());
-                    let it = self.expr(s, *iter);
-                    push(out, ind, &format!("for (const {bind} of {it}) {{"));
-                    self.emit_effect_block(s, body, out, ind + 1);
-                    push(out, ind, "}");
                 }
                 DoStmt::Expr(e) => {
                     let v = self.await_run(s, *e, out, ind);
@@ -2757,15 +2731,6 @@ impl<'a> Emitter<'a> {
                     None => push(out, ind, &format!("{v};")),
                 }
             }
-            DoStmt::For {
-                pat, iter, body, ..
-            } => {
-                let bind = self.pat_binding(s, *pat).unwrap_or_else(|| "_".into());
-                let it = self.expr(s, *iter);
-                push(out, ind, &format!("for (const {bind} of {it}) {{"));
-                self.emit_effect_block(s, body, out, ind + 1);
-                push(out, ind, "}");
-            }
             DoStmt::Expr(e) => {
                 let v = self.lower_val(s, *e, out, ind);
                 push(out, ind, &format!("{v};"));
@@ -2793,7 +2758,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// User-monad `do`: the right-nested `Dict.bind(m, (x) => …)` closure chain
-    /// (`docs/monads-and-effects.md` §3.5), terminated by `Dict.pure(trailing)`.
+    /// (`docs/guide/13-do-notation.md`, user-monad dictionaries), terminated by `Dict.pure(trailing)`.
     fn lower_dict_do(
         &self,
         s: Src,
@@ -2835,10 +2800,33 @@ impl<'a> Emitter<'a> {
                 let rest = self.dict_do_chain(s, &stmts[1..], trailing, dict);
                 format!("{dict}.bind({m}, (_) => {rest})")
             }
-            Some(DoStmt::For { .. }) => {
-                // `for` spines are Effect-only; not reachable for a user monad.
-                self.expr(s, trailing)
+        }
+    }
+
+    /// A `for` comprehension `for pat in iter { body }` lowers to
+    /// `iter.map((pat) => body)` — source-mirroring (revision 2026-07-09). A
+    /// body that is a single trailing expression emits `(pat) => (expr)`; a body
+    /// with statements emits an arrow with a block body ending in `return`.
+    /// Nested/complex patterns reuse the lambda-pattern lowering (`pat_binding`).
+    fn for_expr(&self, s: Src, pat: PatId, iter: ExprId, body: &Block) -> String {
+        let bind = self.pat_binding(s, pat).unwrap_or_else(|| "_".into());
+        let recv = self.expr(s, iter);
+        if body.stmts.is_empty() {
+            let val = match body.trailing {
+                Some(t) => self.expr(s, t),
+                None => "undefined".into(),
+            };
+            format!("{recv}.map(({bind}) => ({val}))")
+        } else {
+            let mut lines = Vec::new();
+            self.emit_block_tail(s, body, &mut lines, 1);
+            let mut out = format!("{recv}.map(({bind}) => {{\n");
+            for l in &lines {
+                out.push_str(l);
+                out.push('\n');
             }
+            out.push_str("})");
+            out
         }
     }
 

@@ -163,6 +163,8 @@ export type Effect<T>
 export function run<T>(e: Effect<T>) -> T
 export function effectPure<A>(x: A) -> Effect<A>
 export function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
+export function sequenceAll(effects: Array<Effect<Unit>>) -> Effect<Unit>
+export function traverseAll_<A>(xs: Array<A>, f: (A) -> Effect<Unit>) -> Effect<Unit>
 
 ========== Std.Except ==========
 interface Std.Except
@@ -222,7 +224,7 @@ export function numberToString(n: Number) -> String
 ========== Std.Option ==========
 interface Std.Option
 
-import Std.Control (Eq, Ord, Ordering)
+import Std.Control (Eq, Ord, Ordering, cmp)
 
 export enum Option<T> {
   export Some(T),

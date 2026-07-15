@@ -1,4 +1,4 @@
-//! Parse the `tes.json` `splitting` block (`docs/modules-and-bundling.md` §h)
+//! Parse the `tes.json` `splitting` block (`docs/reference/bundling.md`, splitting config)
 //! into the typed view the chunk planner consumes.
 //!
 //! The block is permissive: a group value may be a bare array of module paths

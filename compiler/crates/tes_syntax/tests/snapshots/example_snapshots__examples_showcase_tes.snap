@@ -23,9 +23,23 @@ RParen
 Import      [NL,SOL]
 Upper      Std
 Dot       
+Upper      Effect
+LParen    
+Ident      sequenceAll
+RParen    
+Import      [NL,SOL]
+Upper      Std
+Dot       
 Upper      Except
 LParen    
 Upper      Except
+RParen    
+Import      [NL,SOL]
+Upper      Std
+Dot       
+Upper      Option
+LParen    
+Ident      okOr
 RParen    
 Import      [NL,SOL]
 Upper      Std
@@ -223,6 +237,8 @@ Ident      s
 RParen    
 RParen    
 RBrace      [NL,SOL]
+OpSym      |>
+Ident      sequenceAll
 Upper      Ref  [NL,SOL]
 Dot       
 Ident      read

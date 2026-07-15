@@ -67,10 +67,9 @@ const pair = [1, "x"];
 ```
 
 Record *types* erase; record *values* are plain object literals. Tuples are
-arrays. Field access `p.x` is `.field`; tuple access indexes the array.
-
-> **Status:** the current checker mis-types spread updates (`{ ..u, … }`); a fix
-> is scheduled.
+arrays. Field access `p.x` is `.field`; tuple access indexes the array. A
+functional update `{ ..u, name: … }` emits the JS spread `{ ...u, name: … }`,
+keeping the base fields.
 
 ## Enums and construction
 
@@ -343,15 +342,13 @@ trailing `()`). See [effects](../guide/11-effects.md),
 for s in shapes { area(s) }
 ```
 ```js
-shapes.map((s) => area(s))
+shapes.map((s) => (area(s)))
 ```
 
 Iterating over effects merely **collects** them (`Array<Effect<Unit>>`);
-sequencing is explicit library code. See
+sequencing is explicit library code (`|> sequenceAll`, or the fused
+`traverseAll_`). See
 [for comprehensions](../guide/14-for-comprehensions.md).
-
-> **Status:** compiler support for the comprehension form is landing separately;
-> the current compiler rejects `for` in expression position (`E-PARSE`).
 
 ## Modules
 

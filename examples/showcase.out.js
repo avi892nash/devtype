@@ -1,11 +1,12 @@
-// Generated from module Showcase by tes_codegen (M7).
+// Generated from module Showcase by tes.
 import { println } from "./std/console.js";
 import { intToString, numberToString, parseInt } from "./std/number.js";
 import { okOr } from "./std/option.js";
-import { TesRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
+import { JsError, TesRaise, normalizeRaise } from "./std/prim.ffi.js";
 import { jsonParse as __ffi_jsonParse, fetchRemote as __ffi_fetchRemote } from "./Showcase.ffi.js";
 import { first, fold } from "./std/array.js";
 import { Ref } from "./std/ref.js";
+import { sequenceAll } from "./std/effect.js";
 import { asInt, asString, field } from "./std/unknown.js";
 
 const Circle = (_0) => ({ tag: "Circle", _0 });
@@ -32,9 +33,7 @@ function totalArea($Area, shapes) {
 function totalAreaViaRef(shapes) {
   return () => {
     const acc = Ref.new(0.0)();
-    for (const s of shapes) {
-      Ref.modify(acc, (n) => (n + Area_Shape.area(s)))();
-    }
+    sequenceAll(shapes.map((s) => (Ref.modify(acc, (n) => (n + Area_Shape.area(s))))))();
     return Ref.read(acc)();
   };
 }
@@ -100,7 +99,7 @@ function main() {
   return () => {
     const shapes = [Circle(2.0), Rect(3.0, 4.0)];
     const total = totalArea(Area_Shape, shapes);
-    println(`total area = ${numberToString(total)}`);
+    return println(`total area = ${numberToString(total)}`)();
   };
 }
 

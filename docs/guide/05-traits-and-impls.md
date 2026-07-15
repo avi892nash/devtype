@@ -10,7 +10,7 @@ search, no ambiguity.
 ```tes
 module Demo.Ch05a
 
-import Std.Control (Show)
+import Std.Control (Show, show)
 
 enum Shape {
   Circle(Number),
@@ -36,6 +36,12 @@ There is no method-call syntax here. `show(s)` is an ordinary function call —
 tes has no UFCS, so you never write `s.show()`. `.` is record field access and
 nothing else. Trait methods are reached as free functions, or through the pipe:
 `s |> show`. See [Operators and pipe](./07-operators-and-pipe.md).
+
+And because a trait method *is* an ordinary function, its name resolves like
+one: declared in the module that declares the trait, importable like any value.
+`import Std.Control (Show, show)` brings both the trait (for bounds and impls)
+and the method name (for calls) into scope — an unimported bare `show(x)` is an
+unresolved-name error, exactly as an unimported `okOr(…)` would be.
 
 ## Declaring a trait
 
@@ -159,7 +165,7 @@ A generic function can require that its type parameter implement a trait:
 ```tes
 module Demo.Ch05c
 
-import Std.Control (Show)
+import Std.Control (Show, show)
 
 enum Suit { Hearts, Spades, Clubs, Diamonds }
 
@@ -209,7 +215,7 @@ two-argument). An impl head then fills that hole with a concrete constructor:
 ```tes
 module Demo.Ch05e
 
-import Std.Control (Functor)
+import Std.Control (Functor, map)
 
 enum Box<T> { Wrap(T) }
 

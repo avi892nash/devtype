@@ -160,7 +160,7 @@ impl Ty {
 /// The kind of a type constructor: a proper type, or an n-ary constructor.
 ///
 /// Tes's kinds are *declared syntactically, never inferred*
-/// (`docs/monads-and-effects.md` §2): a `type`/`enum`/`foreign type` with `n`
+/// (`docs/guide/13-do-notation.md`, HKT-lite kinds): a `type`/`enum`/`foreign type` with `n`
 /// generic parameters has kind `Ctor(n)` (or `Type` when `n == 0`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

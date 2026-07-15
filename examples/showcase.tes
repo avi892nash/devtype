@@ -11,7 +11,9 @@ module Showcase
 
 import Std.Array (first, fold)
 import Std.Ref (Ref)
+import Std.Effect (sequenceAll)
 import Std.Except (Except)
+import Std.Option (okOr)
 import Std.Unknown (Unknown, asInt, asString, field)
 
 // --- Algebraic data types --------------------------------------
@@ -50,9 +52,9 @@ function totalArea<T: Area>(shapes: Array<T>) -> Number =
 function totalAreaViaRef(shapes: Array<Shape>) -> Effect<Number> {
   do {
     let acc <- Ref.new(0.0)                    // Ref.new : Number -> Effect<Ref<Number>>
-    for s in shapes {                          // effect-only `for`: legal on an Effect do block spine
-      Ref.modify(acc, (n) => n + area(s))      // Ref.modify : ... -> Effect<Unit>
-    }
+    for s in shapes {                          // `for` is a pure comprehension: this COLLECTS
+      Ref.modify(acc, (n) => n + area(s))      //   an Array<Effect<Unit>> (runs nothing) …
+    } |> sequenceAll                           // … then sequenceAll runs them in order.
     Ref.read(acc)                              // Ref.read : Ref<Number> -> Effect<Number>
   }
 }

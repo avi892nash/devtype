@@ -653,7 +653,7 @@ impl Show<Point> {
 "#;
     let b_src = r#"module Xm.B
 
-import Xm.A (Show)
+import Xm.A (Show, show)
 
 export function describe<T: Show>(v: T) -> String = show(v)
 "#;

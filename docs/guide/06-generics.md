@@ -70,7 +70,7 @@ and store it, but cannot compare, show, or hash it, because nothing guarantees
 `T` supports those operations. A **bound** adds that guarantee:
 
 ```tes
-import Std.Control (Show)
+import Std.Control (Show, show)
 
 function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 ```
@@ -84,7 +84,7 @@ Combine bounds with `+`:
 ```tes
 module Demo.Ch06a
 
-import Std.Control (Eq, Show)
+import Std.Control (Eq, Show, show)
 
 function firstIfEqual<T: Eq + Show>(a: T, b: T) -> String =
   if a == b { show(a) } else { "differ" }

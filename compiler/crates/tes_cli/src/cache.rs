@@ -1,4 +1,4 @@
-//! The content-addressed incremental cache (`docs/modules-and-bundling.md` §j).
+//! The content-addressed incremental cache (`docs/reference/cli.md`, the cache).
 //!
 //! The cache lives in `.tes-cache/` under the project root and has two parts:
 //!
@@ -35,8 +35,17 @@ use serde::{Deserialize, Serialize};
 /// rendered body diagnostics so the check driver can skip cache-hit bodies.
 pub const CACHE_FORMAT_VERSION: u32 = 2;
 
-/// The compiler version folded into every cache key, so a new compiler never
-/// serves another compiler's artifacts.
+/// The compiler's *build identity*, folded into every cache key so a rebuilt
+/// compiler never serves a previous build's artifacts. This is NOT the package
+/// version (`CARGO_PKG_VERSION` is a constant `0.0.0` during development and
+/// would make every build's keys collide): it is the git commit hash for a
+/// clean-tree build (deterministic per commit, shareable across machines/CI),
+/// or `<commit>-dirty-<nanos>` for a dirty-tree build (a fresh per-build
+/// discriminator, so same-commit dev rebuilds with different code never share
+/// keys). Embedded by `build.rs`.
+pub const BUILD_ID: &str = env!("TES_BUILD_ID");
+
+/// The human-facing compiler version (`tes --version`).
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The cache directory name under the project root.
@@ -103,6 +112,8 @@ pub struct DiagCache {
 pub struct Index {
     #[serde(default)]
     pub format_version: u32,
+    /// The [`BUILD_ID`] of the compiler build that wrote this index (the field
+    /// name is kept for on-disk compatibility; a mismatch degrades to empty).
     #[serde(default)]
     pub compiler_version: String,
     #[serde(default)]
@@ -127,9 +138,7 @@ impl Cache {
         let prev = std::fs::read_to_string(root.join("index.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Index>(&t).ok())
-            .filter(|i| {
-                i.format_version == CACHE_FORMAT_VERSION && i.compiler_version == COMPILER_VERSION
-            })
+            .filter(|i| i.format_version == CACHE_FORMAT_VERSION && i.compiler_version == BUILD_ID)
             .unwrap_or_default();
         Cache { root, prev }
     }
@@ -189,7 +198,7 @@ impl Cache {
     ) -> std::io::Result<()> {
         let index = Index {
             format_version: CACHE_FORMAT_VERSION,
-            compiler_version: COMPILER_VERSION.to_string(),
+            compiler_version: BUILD_ID.to_string(),
             modules,
             diagnostics,
         };

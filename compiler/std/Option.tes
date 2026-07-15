@@ -1,6 +1,8 @@
 module Std.Option
 
-import Std.Control (Eq, Ord, Ordering)
+// `cmp` is Ord's method name: the payload comparison in `impl Ord<Option<A>>`
+// calls it as a free function, so it is imported like any value.
+import Std.Control (Eq, Ord, Ordering, cmp)
 
 // The absence type — replaces every null/undefined (docs/type-system §3.1).
 // Its head constructor is the coherence key for `impl Monad<Option<_>>`.

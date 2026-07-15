@@ -247,8 +247,9 @@ let p = (1, "one")                          // tuple, arity ≥ 2, no trailing c
 let xs = [1, 2, 3]                          // array
 ```
 
-> **Status:** the current checker mis-types spread updates (`{ ..u, … }`); a fix
-> is scheduled.
+A functional update `{ ..u, name: … }` types as the base record's type with the
+listed fields replaced; a field that does not exist on the base is
+`E-UNKNOWN-FIELD` (closed records — no field addition).
 
 Field access is `p.x` (record **field** access only — no UFCS; a field holding a
 function is called with ordinary `()`). See
@@ -292,7 +293,7 @@ MulExpr > UnaryExpr > PostfixExpr > PrimaryExpr` (see
 | Record / array | `{ x: 1 }`, `[1, 2]` |
 | `if` | `if c { a } else { b }` |
 | `match` | `match e { … }` |
-| `for` comprehension | `for x in xs { body }` (compiler support landing — currently `E-PARSE` as an expression) |
+| `for` comprehension | `for x in xs { body }` (pure `map`; `: Array<B>`) |
 | `do` | `do { … }` |
 | `pure(e)` | `pure(a + b)` |
 | `try`/`catch` | `try { … } catch (e: E) { … }` |
@@ -341,9 +342,6 @@ Iterating over effects **collects** them (`Array<Effect<Unit>>`); sequencing is
 explicit library code. Emitted JS mirrors the source (`xs.map((x) => …)`). The
 header follows the same no-record-construction rule as `if`/`match`. See
 [for comprehensions](../guide/14-for-comprehensions.md).
-
-> **Status:** compiler support for the comprehension form is landing separately;
-> the current compiler rejects `for` in expression position (`E-PARSE`).
 
 ### do / pure
 

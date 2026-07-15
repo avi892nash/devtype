@@ -314,6 +314,15 @@ impl Printer<'_> {
                 out.push(')');
                 out.push(')');
             }
+            ExprKind::For { pat, iter, body } => {
+                out.push_str("(for ");
+                self.pat(out, *pat);
+                out.push_str(" in ");
+                self.expr(out, *iter);
+                out.push(' ');
+                self.block(out, body);
+                out.push(')');
+            }
             ExprKind::Pure(e) => self.unary_form(out, "pure", *e),
             ExprKind::TryCatch {
                 try_block,
@@ -415,17 +424,6 @@ impl Printer<'_> {
                 self.expr(out, *value);
                 out.push(')');
             }
-            DoStmt::For {
-                pat, iter, body, ..
-            } => {
-                out.push_str("(for ");
-                self.pat(out, *pat);
-                out.push_str(" in ");
-                self.expr(out, *iter);
-                out.push(' ');
-                self.block(out, body);
-                out.push(')');
-            }
             DoStmt::Expr(e) => {
                 out.push_str("(expr ");
                 self.expr(out, *e);
@@ -459,17 +457,6 @@ impl Printer<'_> {
                 }
                 out.push_str(" = ");
                 self.expr(out, *value);
-                out.push(')');
-            }
-            Stmt::For {
-                pat, iter, body, ..
-            } => {
-                out.push_str("(for ");
-                self.pat(out, *pat);
-                out.push_str(" in ");
-                self.expr(out, *iter);
-                out.push(' ');
-                self.block(out, body);
                 out.push(')');
             }
             Stmt::Return { value, .. } => {

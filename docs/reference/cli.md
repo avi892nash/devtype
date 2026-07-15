@@ -95,12 +95,18 @@ companion's shape fingerprint changed; or other compiler/config inputs changed.
 
 ## The cache
 
-`check` is a pure function of the compiler version, each module's source hash,
+`check` is a pure function of the compiler *build*, each module's source hash,
 its direct imports' `.tei` interface hashes, and its FFI fingerprint. Results are
 stored in a content-addressed cache under `.tes-cache/` in the project. Because a
 body-only edit cannot change a module's `.tei`, re-running after such an edit
 rechecks only that module and replays cached results for the rest — a no-op run
-is genuinely skipped. The cache is safe to share across machines and CI: the same
-inputs always produce the same results. See
-[interface files](interfaces.md) for the incremental model, and
-[getting started](../getting-started.md) for a walkthrough.
+is genuinely skipped.
+
+**The cache is invalidated per compiler build.** Every cache key folds in the
+compiler's build identity — the git commit for a clean-tree build, or a
+per-build discriminator for a dirty-tree (development) build — so a rebuilt
+compiler never serves a previous build's artifacts, even when no source in your
+project changed. Two machines running the *same released build* share keys: the
+same inputs always produce the same results, so the cache is safe to share
+across machines and CI. See [interface files](interfaces.md) for the incremental
+model, and [getting started](../getting-started.md) for a walkthrough.

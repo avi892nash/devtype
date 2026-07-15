@@ -41,7 +41,7 @@ pub enum ErrCode {
     /// code to generic parse errors. Produced by `tes_syntax`.
     Parse,
     /// A `match` is not exhaustive. Compiler-assigned code; the spec describes
-    /// the rule (exhaustiveness is discussed in `docs/language/Syntax.md`) but
+    /// the rule (exhaustiveness is discussed in `docs/reference/syntax.md`) but
     /// assigns no code.
     MatchExhaust,
     /// A `match` arm is unreachable (already covered by earlier arms).
@@ -50,7 +50,7 @@ pub enum ErrCode {
     MatchUnreachable,
 
     // ---- Body type checking (M4 slice B; compiler extensions) -----------
-    // The type-system spec (`docs/type-system-and-errors.md`) mandates
+    // The type-system spec (`docs/reference/errors.md`) mandates
     // per-declaration body checking ("the types you read are the types that are
     // checked") but assigns NO codes to body-level type errors. These are
     // documented compiler extensions, the type-checking analog of `E-PARSE`.
@@ -73,61 +73,61 @@ pub enum ErrCode {
     /// A cross-module access of a record field that is not `export`ed.
     PrivateField,
 
-    // ---- Effects & purity (docs/monads-and-effects.md) ------------------
+    // ---- Effects & purity (docs/guide/13-do-notation.md) ------------------
     /// `throws` used outside a context that may propagate it.
-    /// `docs/monads-and-effects.md` §effect-coloring.
+    /// `docs/guide/10-typed-exceptions.md` §effect-coloring.
     ThrowsCtx,
-    /// `try` applied to a non-throwing operand. `docs/monads-and-effects.md`.
+    /// `try` applied to a non-throwing operand. `docs/guide/10-typed-exceptions.md`.
     TryPure,
     /// A `try { } catch (e: T) { }` whose catch type `T` does not equal the
     /// error type of a throwable call inside the try block (after alias
     /// expansion, no widening). `docs/proposals/generalized-effects.md` §1, §5.
     CatchType,
-    /// `?` used outside a context that admits it. `docs/monads-and-effects.md`
+    /// `?` used outside a context that admits it. `docs/guide/10-typed-exceptions.md`
     /// (`?` propagation rules).
     QMarkCtx,
     /// `?` context matches but the operand's type does not fit.
-    /// `docs/monads-and-effects.md`.
+    /// `docs/guide/13-do-notation.md`.
     QMarkType,
     /// A `do` block's monad type is ambiguous; annotate.
-    /// `docs/monads-and-effects.md` §do-notation.
+    /// `docs/guide/13-do-notation.md` §do-notation.
     DoAmbig,
     /// `pure` used where its type cannot be inferred.
-    /// `docs/monads-and-effects.md`.
+    /// `docs/guide/13-do-notation.md`.
     PureAmbig,
     /// No `Monad` instance for the head constructor of a `do` block.
-    /// `docs/monads-and-effects.md` (`(Monad, head)` hash lookup).
+    /// `docs/guide/13-do-notation.md` (`(Monad, head)` hash lookup).
     NoMonad,
 
-    // ---- Kinds (docs/monads-and-effects.md §kinds) ----------------------
+    // ---- Kinds (docs/guide/13-do-notation.md §kinds) ----------------------
     /// A higher-kinded constructor applied with the wrong hole arity.
-    /// `docs/monads-and-effects.md` (`M<T>` with exact hole arity).
+    /// `docs/guide/13-do-notation.md` (`M<T>` with exact hole arity).
     KindArity,
     /// A bare higher-kinded constructor used in type position unapplied.
-    /// `docs/monads-and-effects.md` (`E-KIND-UNAPPLIED`).
+    /// `docs/guide/13-do-notation.md` (`E-KIND-UNAPPLIED`).
     KindUnapplied,
     /// A trait bound placed on a constructor parameter (disallowed in v1).
-    /// `docs/monads-and-effects.md` (`E-KIND-BOUND`).
+    /// `docs/guide/13-do-notation.md` (`E-KIND-BOUND`).
     KindBound,
     /// Illegally nested monad application; emitted by the parser.
-    /// `docs/monads-and-effects.md` (`Monad<Result<Option<_>, E>>`).
+    /// `docs/guide/13-do-notation.md` (`Monad<Result<Option<_>, E>>`).
     KindNest,
 
     // ---- Coherence & derivation ----------------------------------------
     /// Two instances resolve to the same `(trait, head)` pair.
-    /// `docs/type-system-and-errors.md`; `docs/monads-and-effects.md`.
+    /// `docs/reference/errors.md`; `docs/guide/13-do-notation.md`.
     CoherenceDup,
     /// Instance head is non-nominal (structural/row target).
-    /// `docs/type-system-and-errors.md`; parser-checked for non-nominal heads.
+    /// `docs/reference/errors.md`; parser-checked for non-nominal heads.
     CoherenceHead,
     /// A `derive` whose type is defined outside this module (orphan).
-    /// `docs/type-system-and-errors.md` §deriving.
+    /// `docs/reference/errors.md` §deriving.
     DeriveOrphan,
     /// A `derive` for a trait that is not derivable.
-    /// `docs/type-system-and-errors.md` §deriving.
+    /// `docs/reference/errors.md` §deriving.
     DeriveUnsupported,
     /// A derived instance requires a field instance that is missing.
-    /// `docs/type-system-and-errors.md` §deriving.
+    /// `docs/reference/errors.md` §deriving.
     DeriveField,
 
     // ---- Operators (grammar/tes.ebnf) ---------------------------------
@@ -143,100 +143,100 @@ pub enum ErrCode {
     /// `grammar/tes.ebnf` (revision 2026-07-08) / `docs/DECISIONS.md`.
     OpDup,
 
-    // ---- Modules & bundling (docs/modules-and-bundling.md) --------------
+    // ---- Modules & bundling (docs/reference/interfaces.md) --------------
     /// Import of a file-private (unexported) module member.
-    /// `docs/modules-and-bundling.md` §visibility.
+    /// `docs/reference/interfaces.md` §visibility.
     SealedImport,
     /// A module path collides with a same-path child file.
-    /// `docs/modules-and-bundling.md` §module-declaration.
+    /// `docs/reference/interfaces.md` §module-declaration.
     ModDup,
     /// An exported signature mentions a file-private type.
-    /// `docs/modules-and-bundling.md` §visibility (`E-PRIVATE-LEAK`).
+    /// `docs/reference/interfaces.md` §visibility (`E-PRIVATE-LEAK`).
     PrivateLeak,
     /// A module-scope value-initialization cycle (temporal-dead-zone read).
-    /// `docs/modules-and-bundling.md` §j (`E-INIT-CYCLE`).
+    /// `docs/reference/interfaces.md`, module initialization (`E-INIT-CYCLE`).
     InitCycle,
     /// Split points with the same name disagree on their `groups` key.
-    /// `docs/modules-and-bundling.md` §chunking (`E-CHUNK-CONFLICT`).
+    /// `docs/reference/bundling.md` §chunking (`E-CHUNK-CONFLICT`).
     ChunkConflict,
     /// A `splitting.groups` entry names a module path that matches no
     /// discovered module (compiler extension; the group entry is ignored).
-    /// `docs/modules-and-bundling.md` §h (`W-CHUNK-GROUP-UNKNOWN`).
+    /// `docs/reference/bundling.md`, splitting config (`W-CHUNK-GROUP-UNKNOWN`).
     ChunkGroupUnknown,
     /// A `foreign` member declared in a non-primary module block; the `.ffi.js`
     /// companion is a per-file contract, so foreign members are
     /// primary-module-only. `grammar/tes.ebnf` (`ModuleBlock`);
-    /// `docs/modules-and-bundling.md` §module-declaration (`E-FFI-NESTED`).
+    /// `docs/reference/interfaces.md` §module-declaration (`E-FFI-NESTED`).
     FfiNested,
 
-    // ---- Foreign functions (docs/foreign-functions.md) ------------------
+    // ---- Foreign functions (docs/guide/16-ffi.md) ------------------
     // Errors:
     /// Declared foreign member with no matching companion export.
-    /// `docs/foreign-functions.md` §diagnostics.
+    /// `docs/guide/16-ffi.md` §diagnostics.
     FfiMissing,
     /// Foreign members declared but no companion file exists.
-    /// `docs/foreign-functions.md` §diagnostics.
+    /// `docs/guide/16-ffi.md` §diagnostics.
     FfiNofile,
     /// Companion is not parseable as an ES module.
-    /// `docs/foreign-functions.md` §diagnostics.
+    /// `docs/guide/16-ffi.md` §diagnostics.
     FfiParse,
     /// Companion top level is not declarations-only.
-    /// `docs/foreign-functions.md` §`E-FFI-TOPLEVEL`.
+    /// `docs/guide/16-ffi.md` §`E-FFI-TOPLEVEL`.
     FfiToplevel,
     /// Top-level `await` in a companion (no opt-out).
-    /// `docs/foreign-functions.md` §`E-FFI-TLA`.
+    /// `docs/guide/16-ffi.md` §`E-FFI-TLA`.
     FfiTla,
     /// Opt-out pragma and `tes.json` entry not both present.
-    /// `docs/foreign-functions.md` §opt-out (`E-FFI-OPTOUT`).
+    /// `docs/guide/16-ffi.md` §opt-out (`E-FFI-OPTOUT`).
     FfiOptout,
     /// `require` / `module.exports` / `exports.x` in a companion.
-    /// `docs/foreign-functions.md` §companion-form (`E-FFI-CJS`).
+    /// `docs/guide/16-ffi.md` §companion-form (`E-FFI-CJS`).
     FfiCjs,
     /// `export default` in a companion.
-    /// `docs/foreign-functions.md` §companion-form (`E-FFI-DEFAULT`).
+    /// `docs/guide/16-ffi.md` §companion-form (`E-FFI-DEFAULT`).
     FfiDefault,
     /// `export * from "..."` in a companion.
-    /// `docs/foreign-functions.md` §companion-form (`E-FFI-EXPORT-STAR`).
+    /// `docs/guide/16-ffi.md` §companion-form (`E-FFI-EXPORT-STAR`).
     FfiExportStar,
     /// Re-export directly from a bare npm specifier.
-    /// `docs/foreign-functions.md` §companion-form (`E-FFI-REEXPORT-BARE`).
+    /// `docs/guide/16-ffi.md` §companion-form (`E-FFI-REEXPORT-BARE`).
     FfiReexportBare,
     /// A companion imports a tes module's emitted output.
-    /// `docs/foreign-functions.md` §companion-imports (`E-FFI-IMPORT-TES`).
+    /// `docs/guide/16-ffi.md` §companion-imports (`E-FFI-IMPORT-TES`).
     FfiImportTes,
     /// A companion imports another module's companion.
-    /// `docs/foreign-functions.md` §companion-imports (`E-FFI-CROSS-COMPANION`).
+    /// `docs/guide/16-ffi.md` §companion-imports (`E-FFI-CROSS-COMPANION`).
     FfiCrossCompanion,
     /// A trait bound on a foreign generic (parsed, then rejected).
-    /// `docs/foreign-functions.md` §signatures (`E-FFI-BOUND`).
+    /// `docs/guide/16-ffi.md` §signatures (`E-FFI-BOUND`).
     FfiBound,
     /// A row-tail record type in a foreign signature.
-    /// `docs/foreign-functions.md` §signatures (`E-FFI-ROW`).
+    /// `docs/guide/16-ffi.md` §signatures (`E-FFI-ROW`).
     FfiRow,
     /// A custom error type in a fallibility shape's `Except` slot.
-    /// `docs/foreign-functions.md` §fallibility (`E-FFI-EXCEPT-SHAPE`).
+    /// `docs/guide/16-ffi.md` §fallibility (`E-FFI-EXCEPT-SHAPE`).
     FfiExceptShape,
     // Warnings:
     /// A companion export not declared `foreign`.
-    /// `docs/foreign-functions.md` §diagnostics (severity: `ffi.extraExports`).
+    /// `docs/guide/16-ffi.md` §diagnostics (severity: `ffi.extraExports`).
     FfiExtra,
     /// A companion file exists but the module declares no foreign members.
-    /// `docs/foreign-functions.md` §diagnostics (`W-FFI-ORPHAN`).
+    /// `docs/guide/16-ffi.md` §diagnostics (`W-FFI-ORPHAN`).
     FfiOrphan,
     /// Syntactic JS param count exceeds the declared tes arity.
-    /// `docs/foreign-functions.md` §diagnostics (`W-FFI-ARITY`).
+    /// `docs/guide/16-ffi.md` §diagnostics (`W-FFI-ARITY`).
     FfiArity,
     /// A relative dynamic `import()` inside a companion body.
-    /// `docs/foreign-functions.md` §companion-imports (`W-FFI-REL-DYNIMPORT`).
+    /// `docs/guide/16-ffi.md` §companion-imports (`W-FFI-REL-DYNIMPORT`).
     FfiRelDynimport,
     /// `eval` / `Function` / `with` found — member-level shake disabled.
-    /// `docs/foreign-functions.md` §shaking (`W-FFI-EVAL`).
+    /// `docs/guide/16-ffi.md` §shaking (`W-FFI-EVAL`).
     FfiEval,
     /// A bare type-variable return — the unpluggable null hole.
-    /// `docs/foreign-functions.md` §2 (`W-FFI-GENERIC-RETURN`).
+    /// `docs/guide/16-ffi.md`, the companion contract (`W-FFI-GENERIC-RETURN`).
     FfiGenericReturn,
     /// A type variable appearing only in return position (coercion shape).
-    /// `docs/foreign-functions.md` §2 (`W-FFI-PHANTOM`).
+    /// `docs/guide/16-ffi.md`, the companion contract (`W-FFI-PHANTOM`).
     FfiPhantom,
 }
 

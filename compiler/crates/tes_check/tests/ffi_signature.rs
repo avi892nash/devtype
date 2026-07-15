@@ -1,4 +1,4 @@
-//! Type-level foreign-signature lints (`docs/foreign-functions.md` §2):
+//! Type-level foreign-signature lints (`docs/guide/16-ffi.md`, foreign signatures):
 //! E-FFI-BOUND / E-FFI-ROW / E-FFI-EXCEPT-SHAPE / W-FFI-GENERIC-RETURN /
 //! W-FFI-PHANTOM, driven through the M8 verification pass.
 

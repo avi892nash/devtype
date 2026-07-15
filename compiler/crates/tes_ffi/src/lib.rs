@@ -3,9 +3,9 @@
 //! Parses `.ffi.js` companion files with a hand-written, **shape-only** scanner
 //! (never full JavaScript, never evaluation, never type inference), matches
 //! their ESM exports against a module's declared `foreign` value members, and
-//! lints companion top levels so the tree-shaking theorem (`docs/modules-and-
-//! bundling.md` §f) still holds. Owns the `E-FFI-*` / `W-FFI-*` diagnostic
-//! family defined in `docs/foreign-functions.md`.
+//! lints companion top levels so the tree-shaking theorem
+//! (`docs/reference/bundling.md`, tree-shaking) still holds. Owns the `E-FFI-*` / `W-FFI-*` diagnostic
+//! family defined in `docs/guide/16-ffi.md`.
 //!
 //! Two layers:
 //! - [`scan`] — tokenize + walk one file's top-level statement shape, producing
@@ -82,8 +82,8 @@ pub struct Export {
     pub span: Span,
 }
 
-/// The class of a companion `import` / re-export specifier (`docs/foreign-
-/// functions.md` §3 "Companion imports").
+/// The class of a companion `import` / re-export specifier
+/// (`docs/guide/16-ffi.md`, companion imports).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportClass {
     /// A relative `./`/`../` specifier (helper `.js`, or a std companion such as

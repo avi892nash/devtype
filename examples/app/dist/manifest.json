@@ -9,12 +9,12 @@
         "showToolbar",
         "main"
       ],
-      "file": "main.925d234282.js",
+      "file": "main.92dcc43d95.js",
       "hints": {
         "prefetch": false,
         "preload": false
       },
-      "integrity": "blake3-925d234282",
+      "integrity": "blake3-92dcc43d95",
       "kind": "entry",
       "modules": [
         "App.Ui",
@@ -22,10 +22,10 @@
       ],
       "size": {
         "decls": 5,
-        "gzipBytes": 366,
-        "minifyBytes": 822,
+        "gzipBytes": 369,
+        "minifyBytes": 840,
         "mode": "estimate",
-        "rawBytes": 1074
+        "rawBytes": 1080
       },
       "sources": [
         "examples/app/Ui.tes",
@@ -38,12 +38,12 @@
         "mount",
         "toolbar"
       ],
-      "file": "chunks/editor.7c6c44a85d.js",
+      "file": "chunks/editor.76dc7b1020.js",
       "hints": {
         "prefetch": true,
         "preload": false
       },
-      "integrity": "blake3-7c6c44a85d",
+      "integrity": "blake3-76dc7b1020",
       "kind": "async",
       "modules": [
         "App.Editor.Mount",
@@ -51,10 +51,10 @@
       ],
       "size": {
         "decls": 2,
-        "gzipBytes": 177,
-        "minifyBytes": 264,
+        "gzipBytes": 180,
+        "minifyBytes": 282,
         "mode": "estimate",
-        "rawBytes": 401
+        "rawBytes": 407
       },
       "sources": [
         "examples/app/Editor/Mount.tes",

@@ -1,4 +1,4 @@
-//! The build manifest (`manifest.json`, `docs/modules-and-bundling.md` §g).
+//! The build manifest (`manifest.json`, `docs/reference/bundling.md`, the manifest).
 //!
 //! Maps every emitted module to its hosting chunk and records each chunk's
 //! file (content-hashed name), kind, integrity, dep chunk ids, module list,

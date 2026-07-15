@@ -5,6 +5,11 @@ module Std.Control
 // the orphan rule lets an impl live in the trait's module, so std owns and
 // seals them (no user module can re-impl Monad for Option/Result/Effect/Promise).
 
+// The Effect/Promise Monad instances delegate to their foreign primitives; those
+// names must be imported like any cross-module value (unresolved names are errors).
+import Std.Effect (effectPure, effectBind)
+import Std.Promise (promisePure, promiseBind)
+
 // --- Equality / ordering / display / hashing (derivable set) ---------------
 
 export enum Ordering {

@@ -24,7 +24,7 @@
 //! ## Effects (M5)
 //!
 //! `do`/`?`/`!`/`try`/`await`/`pure`/`match`-exhaustiveness and the effect
-//! `for`-spine are checked for real here (`docs/monads-and-effects.md`): the
+//! `for`-spine are checked for real here (`docs/guide/13-do-notation.md`): the
 //! declaration's `async`/`throws` color threads through the call paths; each
 //! `?` targets the innermost propagation boundary on the [`Boundary`] stack per
 //! the C1–C9 table; `do` blocks are classified against the four compiler-known
@@ -64,10 +64,6 @@ pub(crate) struct BodyCx<'a> {
     pub aliases: &'a HashMap<DefId, (Vec<TyVarId>, Ty)>,
     pub module_of: &'a HashMap<DefId, ModuleId>,
     pub names: &'a BTreeMap<DefId, String>,
-    /// Value functions indexed by name (for global UFCS receiver search).
-    pub fns_by_name: HashMap<Symbol, Vec<DefId>>,
-    /// Trait methods indexed by name: `name -> [(trait_def, item_index)]`.
-    pub methods_by_name: HashMap<Symbol, Vec<(DefId, usize)>>,
     /// Each module's `Module`-kind DefId (for `import(P)` typing).
     pub module_def: HashMap<ModuleId, DefId>,
 }
@@ -190,7 +186,7 @@ pub(crate) struct BodyChecker<'a, 'b> {
     /// error (the enclosing call is permissive/unresolved, so no expected type
     /// is available and none is required).
     lenient: bool,
-    /// The declaration's declared `async` color (`docs/monads-and-effects.md`
+    /// The declaration's declared `async` color (`docs/guide/12-async.md`
     /// §5). Governs `await` legality and async-call typing.
     is_async: bool,
     /// The declaration's declared `throws E` color, if any (§3.4). Governs
@@ -238,7 +234,7 @@ struct CatchFrame {
     saw_unresolved: bool,
 }
 
-/// One `?`-propagation boundary on the stack (`docs/monads-and-effects.md` §6).
+/// One `?`-propagation boundary on the stack (`docs/guide/10-typed-exceptions.md`, the `?` table).
 /// `?` targets the innermost boundary and never falls through it.
 #[derive(Clone)]
 enum Boundary {
@@ -549,6 +545,11 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.check_do(ast, e, &stmts, trailing, expected);
                 self.record_ty(e, expected.clone());
             }
+            ExprKind::For { pat, iter, body } => {
+                let t = self.check_for(ast, pat, iter, &body, Some(expected));
+                self.record_ty(e, t.clone());
+                self.unify(expected, &t, span);
+            }
             ExprKind::Pure(inner) => {
                 self.check_pure(ast, e, inner, Some(expected), span);
                 self.record_ty(e, expected.clone());
@@ -639,6 +640,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 self.check_do(ast, e, &stmts, trailing, &r);
                 r
             }
+            ExprKind::For { pat, iter, body } => self.check_for(ast, pat, iter, &body, None),
             ExprKind::Pure(inner) => {
                 self.check_pure(ast, e, inner, None, span);
                 self.fresh()
@@ -708,6 +710,14 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             return t;
         }
         match self.scope_value(name) {
+            // A trait method used as a free function (`area(s)`, `show(x)`).
+            // It is RESOLVED — declared in this module or explicitly imported —
+            // but typed permissively: the call routes through the instance
+            // dictionary, which codegen keys off `Resolution::Unknown`.
+            Some(d) if self.is_method_def(d) => {
+                self.tables.resolutions.insert(e, Resolution::Unknown);
+                self.fresh()
+            }
             Some(d) => match self.cx.sigs.get(&d).cloned() {
                 Some(Signature::Fn(sig)) | Some(Signature::Ctor(sig)) => {
                     self.tables.resolutions.insert(e, Resolution::Direct(d));
@@ -723,13 +733,14 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 }
             },
             None => {
-                // An identifier that resolves nowhere. It may still be a name we
-                // deliberately type permissively: a global function reachable as
-                // a bare call, or a trait method used UFCS-style as a plain call
-                // (`area(s)`). Those stay `Unknown` (typed as a fresh var, no
-                // error). A name that is known nowhere at all is a genuine
-                // unresolved-value error, reported in M3's unresolved-name family
-                // (`E-PARSE`, the same code M3 uses for an unresolved type).
+                // An identifier that resolves nowhere. It may still be a name
+                // bound with a non-`Def` resolution (an asset import, a builtin,
+                // a namespace, or a poisoned import — all already diagnosed at
+                // their root if wrong); those stay `Unknown` (typed as a fresh
+                // var, no error). Anything else is a genuine unresolved-value
+                // error (M4 ruling: unresolved names are errors), reported in
+                // M3's unresolved-name family (`E-PARSE`, the same code M3 uses
+                // for an unresolved type).
                 self.tables.resolutions.insert(e, Resolution::Unknown);
                 if !self.name_is_known_value(name) {
                     self.emit(
@@ -743,19 +754,31 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
-    /// Whether `name` is known *somewhere* as a value, so an unresolved lookup
-    /// stays permissive rather than becoming an error. This holds when the name
-    /// is bound in the module's value scope with a non-`Def` resolution (an asset
-    /// import, a builtin, a namespace, or a poisoned import — all already
-    /// diagnosed at their root if wrong), a prelude value, a global function
-    /// reachable as a bare call, or a trait method used UFCS-style (`area(s)`).
+    /// Whether a def is a trait *method* binding (see [`DefKind::Method`]).
+    fn is_method_def(&self, d: DefId) -> bool {
+        matches!(
+            self.cx.analysis.resolved.defs[d.0 as usize].kind,
+            crate::resolve::DefKind::Method
+        )
+    }
+
+    /// Whether `name` is known as a value in the current module, so an
+    /// unresolved lookup stays permissive rather than becoming an error. This
+    /// holds only when the name is bound in the module's value scope with a
+    /// non-`Def` resolution (an asset import, a builtin, a namespace, or a
+    /// poisoned import — all already diagnosed at their root if wrong) or is a
+    /// prelude value.
+    ///
+    /// Neither a plain global function nor a trait method from another module is
+    /// permissive here (M4 ruling: unresolved names are errors). Both require an
+    /// explicit import that binds them into the module value scope; calling one
+    /// bare and unimported (`okOr(…)`, `show(x)` with no `import`) is a genuine
+    /// unresolved-name error, not a silently-`Unknown` call.
     fn name_is_known_value(&self, name: Symbol) -> bool {
         self.cx.analysis.resolved.scopes[self.mid.0 as usize]
             .values
             .contains_key(&name)
             || self.cx.prelude_values.contains_key(&name)
-            || self.cx.fns_by_name.contains_key(&name)
-            || self.cx.methods_by_name.contains_key(&name)
     }
 
     /// Resolve a value name through the module scope to a `DefId`, falling back
@@ -838,7 +861,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     }
 
     /// The type of a function referenced as a first-class *value* (stored,
-    /// passed, returned). Per `docs/monads-and-effects.md` §5, an `async`
+    /// passed, returned). Per `docs/guide/12-async.md`, async values are Promise-typed, an `async`
     /// function's value type folds the `async` calling-convention bit into the
     /// return type — its value is uniformly `(A) -> Promise<T>` — so a
     /// stored/passed async function stays `Promise`-typed when later applied
@@ -1253,7 +1276,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     }
 
     /// Record a resolved call's `(async, throws)` effect and apply the `throws`
-    /// coloring rule (`docs/monads-and-effects.md` §3.4). A synchronous `throws`
+    /// coloring rule (`docs/guide/10-typed-exceptions.md`, throws coloring). A synchronous `throws`
     /// call outside a matching color and outside a `try` fence is `E-THROWS-CTX`.
     fn finish_call(&mut self, site: ExprId, is_async: bool, throws: Option<Ty>, span: Span) {
         let throws_z = throws.map(|t| self.zonk(&t));
@@ -1265,7 +1288,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
-    /// The synchronous `throws` coloring check (`docs/monads-and-effects.md`
+    /// The synchronous `throws` coloring check (`docs/guide/10-typed-exceptions.md`
     /// §3.4): a direct call of a `throws E'` callee is legal iff the caller is
     /// `throws E` with `E == E'` (after alias expansion), or the call is fenced
     /// by an enclosing `try`.
@@ -1401,7 +1424,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     }
 
     /// Apply a function *value* to arguments. `color` governs whether the
-    /// callee's `throws` effect is enforced here (`docs/monads-and-effects.md`
+    /// callee's `throws` effect is enforced here (`docs/guide/10-typed-exceptions.md`
     /// §3.4): a call through a first-class function value (stored / passed /
     /// returned — `let g = thrower; g()`) must enforce the color identically to
     /// a direct call, so an indirect call cannot launder a `throws` color. The
@@ -1696,34 +1719,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 };
                 self.bind_pattern(ast, *pat, &vt);
             }
-            Stmt::For {
-                pat, iter, body, ..
-            } => {
-                self.defer(*iter, DeferKind::ForSpine);
-                let it = self.infer(ast, *iter);
-                let elem = self.fresh();
-                let arr = self.array_of(elem.clone());
-                // Permissive except for a concrete non-`Array` iterable, which
-                // is a real error (`for` iterates arrays).
-                let iz = self.zonk(&it);
-                match &iz {
-                    Ty::Ctor { head, .. } if self.cx.prim_head("Array") == Some(*head) => {
-                        self.unify(&it, &arr, ast.expr(*iter).span);
-                    }
-                    Ty::Ctor { .. } | Ty::Tuple(_) | Ty::Record { .. } => {
-                        self.emit(
-                            ErrCode::TypeMismatch,
-                            ast.expr(*iter).span,
-                            format!("`for` requires an `Array`, found `{}`", self.print(&iz)),
-                        );
-                    }
-                    _ => {}
-                }
-                self.push_scope();
-                self.bind_pattern(ast, *pat, &elem);
-                let _ = self.check_block(ast, body, None);
-                self.pop_scope();
-            }
             Stmt::Return { value, span } => {
                 let ret = self.ret.clone();
                 match value {
@@ -1820,11 +1815,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                     let vt = self.infer(ast, *value);
                     self.bind_pattern(ast, *pat, &vt);
                 }
-                DoStmt::For {
-                    pat, iter, body, ..
-                } => {
-                    self.check_do_for(ast, &shape, *pat, *iter, body, span);
-                }
                 DoStmt::Expr(ex) => {
                     match &shape {
                         MonadShape::Unknown => {
@@ -1852,47 +1842,47 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         self.boundaries.pop();
     }
 
-    /// A `for` spine statement in a `do` block — legal only over `Effect`
-    /// (`docs/monads-and-effects.md` §3.2, grammar `DoStmt`). Its body is
-    /// `Effect<Unit>`.
-    fn check_do_for(
+    /// A `for` comprehension `for pat in iter { body }` — pure sugar for `map`
+    /// (revision 2026-07-09, grammar `ForExpr`). Given `iter : Array<A>`, the
+    /// pattern binds against `A`, the body types as `B`, and the whole
+    /// expression is `Array<B>`. It executes nothing and is legal anywhere an
+    /// expression is (no effect-context requirement). Iterating over effects
+    /// simply COLLECTS them into `Array<Effect<Unit>>`; sequencing is explicit
+    /// library code (`|> sequenceAll`).
+    fn check_for(
         &mut self,
         ast: &Ast,
-        shape: &MonadShape,
         pat: PatId,
         iter: ExprId,
         body: &Block,
-        span: Span,
-    ) {
-        self.defer(iter, DeferKind::ForSpine);
-        // Legal only over `Effect`; an already-diagnosed ambiguous do stays
-        // permissive.
-        if !matches!(shape, MonadShape::Effect | MonadShape::Unknown) {
-            self.emit(
-                ErrCode::TypeMismatch,
-                span,
-                "a `for` spine statement is only allowed in a `do` block over `Effect`".to_string(),
-            );
-        }
+        expected: Option<&Ty>,
+    ) -> Ty {
         let it = self.infer(ast, iter);
         let elem = self.fresh();
         let arr = self.array_of(elem.clone());
-        match self.zonk(&it) {
-            Ty::Ctor { head, .. } if self.cx.prim_head("Array") == Some(head) => {
+        // Permissive except for a concrete non-`Array` iterable, which is a real
+        // error (`for` iterates arrays).
+        let iz = self.zonk(&it);
+        match &iz {
+            Ty::Ctor { head, .. } if self.cx.prim_head("Array") == Some(*head) => {
                 self.unify(&it, &arr, ast.expr(iter).span);
             }
-            Ty::Ctor { .. } | Ty::Tuple(_) | Ty::Record { .. } => self.emit(
-                ErrCode::TypeMismatch,
-                ast.expr(iter).span,
-                format!("`for` requires an `Array`, found `{}`", self.print(&it)),
-            ),
+            Ty::Ctor { .. } | Ty::Tuple(_) | Ty::Record { .. } => {
+                self.emit(
+                    ErrCode::TypeMismatch,
+                    ast.expr(iter).span,
+                    format!("`for` requires an `Array`, found `{}`", self.print(&iz)),
+                );
+            }
             _ => {}
         }
+        // Propagate the expected element type into the body (bidirectional).
+        let body_expected = expected.map(|ex| self.array_elem_expected(ex));
         self.push_scope();
         self.bind_pattern(ast, pat, &elem);
-        let effect_unit = self.make_effect(self.cx.prim("Unit"));
-        let _ = self.check_block(ast, body, Some(&effect_unit));
+        let bt = self.check_block(ast, body, body_expected.as_ref());
         self.pop_scope();
+        self.array_of(bt)
     }
 
     // ================================================================
@@ -1907,7 +1897,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     /// The monad head of an expected `do`/`pure` type: zonk, then follow only
     /// alias→constructor chains (`Except<T>` -> `Result<T, JsError>`), stopping
     /// at a record-bodied alias so a user monad (`Writer<T> = { … }`) keeps its
-    /// nominal head (`docs/monads-and-effects.md` §1). Returns `(head, args)`.
+    /// nominal head (`docs/guide/13-do-notation.md`, the known monads). Returns `(head, args)`.
     fn do_head(&self, t: &Ty) -> Option<(DefId, Vec<Ty>)> {
         let mut cur = self.zonk(t);
         for _ in 0..64 {
@@ -2005,7 +1995,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
-    /// Exact error-type equality for `?`/coloring (`docs/monads-and-effects.md`
+    /// Exact error-type equality for `?`/coloring (`docs/guide/10-typed-exceptions.md`
     /// §6: no implicit `From`). Permissive when either side is still an
     /// unresolved variable (avoids false positives on generic effect types).
     fn err_eq(&self, a: &Ty, b: &Ty) -> bool {
@@ -2131,7 +2121,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     }
 
     /// Classify a `?` against the innermost propagation boundary (the C1–C9
-    /// table, `docs/monads-and-effects.md` §6). Boundaries never fall through.
+    /// table, `docs/guide/13-do-notation.md`, the `?` table). Boundaries never fall through.
     fn qmark_target(&mut self, site: ExprId, ot: &Ty, span: Span) -> Ty {
         let op = self.zexp(ot);
         let boundary = self
@@ -2565,6 +2555,65 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 }
             }
         }
+        // Functional record update `{ ..base, field: v, … }`: the result type is
+        // the base record's type with the listed fields REPLACED. Each listed
+        // field must already exist on the base (closed records — no field
+        // addition); an unknown field is `E-UNKNOWN-FIELD`. Works for both
+        // nominal record types and inline record types.
+        if let Some(s) = spread {
+            let base = self.infer(ast, s);
+            let zbase = self.zonk(&base);
+            if let Some(base_fields) = self.record_fields(&zbase) {
+                let fmap: HashMap<Symbol, Ty> = base_fields
+                    .iter()
+                    .map(|(n, t, _)| (*n, t.clone()))
+                    .collect();
+                for f in fields {
+                    match fmap.get(&f.name) {
+                        Some(fty) => match f.value {
+                            Some(v) => self.check(ast, v, fty),
+                            None => {
+                                // Shorthand `{ ..base, x }`: `x` in scope, field-typed.
+                                let vt = self.lookup(f.name).unwrap_or_else(|| self.fresh());
+                                self.unify(&vt, fty, f.span);
+                            }
+                        },
+                        None => {
+                            self.emit(
+                                ErrCode::UnknownField,
+                                f.span,
+                                format!(
+                                    "`{}` has no field `{}`",
+                                    self.print(&zbase),
+                                    self.cx.interner.resolve(f.name)
+                                ),
+                            );
+                            if let Some(v) = f.value {
+                                self.infer(ast, v);
+                            }
+                        }
+                    }
+                }
+                let _ = expected;
+                return base;
+            }
+            // A CONCRETE non-record base is a real error — name the base type
+            // ("found") so the message does not degrade to just the listed
+            // fields. A still-unknown base (type var / error) stays permissive
+            // and falls through to the structural build below.
+            if matches!(zbase, Ty::Ctor { .. } | Ty::Tuple(_)) {
+                self.emit(
+                    ErrCode::TypeMismatch,
+                    ast.expr(s).span,
+                    format!(
+                        "functional update `{{ ..base, … }}` requires a record base, found `{}`",
+                        self.print(&zbase)
+                    ),
+                );
+            }
+            // Base is not a known record type: fall through to the permissive
+            // structural build below (still typing the listed fields).
+        }
         // Bare structural record literal.
         let mut fs: Vec<(Symbol, Ty)> = Vec::new();
         for f in fields {
@@ -2573,9 +2622,6 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
                 None => self.lookup(f.name).unwrap_or_else(|| self.fresh()),
             };
             fs.push((f.name, ft));
-        }
-        if let Some(s) = spread {
-            self.infer(ast, s);
         }
         let _ = expected;
         Ty::record(fs, None, self.cx.interner)
@@ -3207,7 +3253,7 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     }
 
     /// Dedicated array exhaustiveness, element-aware, over length classes
-    /// (`docs/monads-and-effects.md` — array patterns with rest).
+    /// (`docs/guide/13-do-notation.md` — array patterns with rest).
     ///
     /// Each length class runs the Maranget usefulness over the *element*
     /// columns, so a gap that is hidden by matching lengths but exposed by the

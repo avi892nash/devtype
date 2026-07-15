@@ -1,4 +1,4 @@
-//! Declaration-granularity tree-shaking (`docs/modules-and-bundling.md` §f).
+//! Declaration-granularity tree-shaking (`docs/reference/bundling.md`, tree-shaking).
 //!
 //! Soundness rests on the language theorem: a module top level only *binds*
 //! names (invariant A), so removing a declaration nothing live references cannot

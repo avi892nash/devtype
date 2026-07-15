@@ -1,4 +1,4 @@
-// Generated from module App.Geo by tes_codegen (M7).
+// Generated from module App.Geo by tes.
 import { normalizeRaise } from "./std/prim.ffi.js";
 import { currentPosition as __ffi_currentPosition, watchPosition, clearWatch, lastKnown, distanceMeters } from "./Geo.ffi.js";
 

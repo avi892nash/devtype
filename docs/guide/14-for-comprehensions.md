@@ -16,12 +16,6 @@ The type is `Array<B>`, where `B` is the type of the body. The header follows th
 same rule as `if` and `match`: to construct a record in the iterated expression,
 parenthesize it (a bare `{` opens the body block).
 
-> **Status.** The comprehension form is specified here as the language rules it,
-> but the compiler batch that lowers it is landing separately — today's compiler
-> still parses only the older effect-statement form. The samples in this chapter
-> are grammar-correct but are intentionally kept minimal and are not
-> compile-checked. Everything else in the guide is.
-
 ## `for` is pure — it does not run effects
 
 This is the point that trips up newcomers from imperative languages: iterating
@@ -39,16 +33,25 @@ To actually run them, you sequence the collection explicitly. Sequencing is
 ordinary library code, not a language feature:
 
 ```tes
+import Std.Effect (sequenceAll)
+
 for n in xs { println(intToString(n)) }
   |> sequenceAll        // Array<Effect<Unit>> -> Effect<Unit>, then run from main
 ```
 
-`sequenceAll` here is the analogue of `sequence_` in other functional languages:
-it turns an array of effects into one effect that runs them in order. A fused
-`forEach` (map-and-sequence in one pass) is the other common form. These
-sequencing helpers are **future std additions** — they are not in the shipped
-standard library yet, so treat the line above as illustrative of the shape, not
-as callable today.
+[`sequenceAll`](../reference/std.md) is the analogue of `sequence_` in other
+functional languages: it turns an array of effects into one effect that runs them
+in order. The fused map-and-sequence form is `traverseAll_ : (Array<A>, (A) ->
+Effect<Unit>) -> Effect<Unit>`, which applies a function to each element and runs
+the results in one pass:
+
+```tes
+import Std.Effect (traverseAll_)
+
+xs |> traverseAll_((n) => println(intToString(n)))   // Effect<Unit>
+```
+
+Both live in [`Std.Effect`](../reference/std.md); import them like any std value.
 
 The design keeps a sharp line: `for` collects, and running is always a separate,
 visible step. There is no hidden "and now execute the loop body" — the same

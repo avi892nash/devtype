@@ -587,6 +587,117 @@ fn neg_record_ctor_on_enum() {
     assert!(has(&tc("EnumRec", src), "E-TYPE-MISMATCH"));
 }
 
+#[test]
+fn functional_record_update_keeps_base_type() {
+    // `{ ..u, name: x }` types as the base record's type with `name` replaced —
+    // it must NOT collapse to `{ name: String }` (the dropped-base-fields bug).
+    // A well-typed use of the result's OTHER fields must check clean.
+    let src = "module M\n\
+        export type User = { export id: Int, export name: String }\n\
+        export function rename(u: User, x: String) -> User = { ..u, name: x }\n\
+        export function idAfter(u: User, x: String) -> Int = rename(u, x).id\n";
+    let ds = tc("RecUpd", src);
+    assert!(!has(&ds, "E-TYPE-MISMATCH"), "unexpected mismatch: {ds:?}");
+    assert!(!has(&ds, "E-UNKNOWN-FIELD"), "unexpected: {ds:?}");
+}
+
+#[test]
+fn functional_record_update_unknown_field_errors() {
+    // Field ADDITION stays an error (closed records): a spread field that does
+    // not exist on the base is `E-UNKNOWN-FIELD`.
+    let src = "module M\n\
+        export type User = { export id: Int, export name: String }\n\
+        export function bad(u: User) -> User = { ..u, nope: 1 }\n";
+    assert!(has(&tc("RecUpdBad", src), "E-UNKNOWN-FIELD"));
+}
+
+#[test]
+fn record_update_on_non_record_names_base_type() {
+    // `{ ..n, x: 1 }` where n: Int — the error must name the BASE type
+    // ("found `Int`"), not degrade to just the listed fields.
+    let src = "module M\nexport function f(n: Int) -> Int {\n  let r = { ..n, x: 1 }\n  0\n}\n";
+    let scratch = std::env::temp_dir().join(format!(
+        "tes-tcm-SpreadNonRec-{}-{}",
+        std::process::id(),
+        fastrand_like(src)
+    ));
+    let _ = std::fs::create_dir_all(&scratch);
+    std::fs::write(scratch.join("SpreadNonRec.tes"), src).unwrap();
+    let interner = Interner::new();
+    let roots = vec![scratch.clone(), std_root()];
+    let a = analyze(&cfg(), &roots, &interner);
+    let ti = check_types(&a, &interner);
+    let _ = std::fs::remove_dir_all(&scratch);
+    let msgs: Vec<String> = ti.diags.iter().map(|d| d.message.clone()).collect();
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("record base") && m.contains("`Int`")),
+        "message must name the base type: {msgs:?}"
+    );
+}
+
+#[test]
+fn unimported_global_function_call_is_error() {
+    // Bug (b): a global function reachable in another module (`okOr` in
+    // Std.Option) but NOT imported must ERROR when called bare — it may not be
+    // silently typed `Unknown` (M4 ruling: unresolved names are errors).
+    let src = "module M\n\
+        export function f() -> Result<Int, String> = okOr(Some(1), \"x\")\n";
+    assert!(has(&tc("Unimported", src), "E-PARSE"));
+}
+
+#[test]
+fn unimported_trait_method_calls_are_errors() {
+    // Trait methods are ordinary functions resolved through imports/prelude:
+    // a bare unimported method name must error, never silently type `Unknown`.
+    // (`eq`/`show` live on curated Std.Control traits; `map` on Functor.)
+    let eq_src = "module M\nexport function f(a: Int, b: Int) -> Bool = eq(a, b)\n";
+    assert!(has(&tc("UnimpEq", eq_src), "E-PARSE"));
+    let show_src = "module M\nexport function f(x: Int) -> String = show(x)\n";
+    assert!(has(&tc("UnimpShow", show_src), "E-PARSE"));
+    let map_src = "module M\nexport function f(xs: Array<Int>) -> Array<Int> = map((n) => n, xs)\n";
+    assert!(has(&tc("UnimpMap", map_src), "E-PARSE"));
+}
+
+#[test]
+fn field_holding_function_call_still_works() {
+    // A record field holding a function is called with ordinary `()` — the
+    // unimported-name tightening must not affect field-based calls.
+    let src = "module M\n\
+        export type Ops = { export inc: (Int) -> Int }\n\
+        export function f(o: Ops) -> Int = o.inc(1)\n";
+    let ds = tc("FieldFn", src);
+    assert!(!has(&ds, "E-PARSE"), "field fn call must resolve: {ds:?}");
+    assert!(!has(&ds, "E-TYPE-MISMATCH"), "{ds:?}");
+}
+
+#[test]
+fn local_and_imported_trait_methods_resolve() {
+    // A trait method resolves like any value: locally where the trait is
+    // declared, or via an explicit import of the method name.
+    let local = "module M\n\
+        export trait Area<T> { function area(self: T) -> Number }\n\
+        export type Sq = { export s: Number }\n\
+        impl Area<Sq> {\n\
+        \x20 function area(self: Sq) -> Number = self.s * self.s\n\
+        }\n\
+        export function f(x: Sq) -> Number = area(x)\n";
+    let ds = tc("LocalMethod", local);
+    assert!(
+        !has(&ds, "E-PARSE"),
+        "local trait method must resolve: {ds:?}"
+    );
+    // Importing the method name from the trait's module brings it into scope.
+    let imported = "module M\n\
+        import Std.Control (Show, show)\n\
+        export function f<T: Show>(x: T) -> String = show(x)\n";
+    let ds = tc("ImportedMethod", imported);
+    assert!(
+        !has(&ds, "E-PARSE"),
+        "imported trait method must resolve: {ds:?}"
+    );
+}
+
 // ---- trait / instance requirements ---------------------------------------
 
 #[test]

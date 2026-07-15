@@ -470,6 +470,14 @@ pub enum ExprKind {
         stmts: Vec<DoStmt>,
         trailing: ExprId,
     },
+    /// `for pat in iter { body }` — a pure comprehension (grammar `ForExpr`).
+    /// Sugar for `map`: evaluates `body` for each element of `iter` and
+    /// collects the results into an `Array`. Executes nothing on its own.
+    For {
+        pat: PatId,
+        iter: ExprId,
+        body: Block,
+    },
     /// `pure(e)`.
     Pure(ExprId),
     /// `try { .. } catch (e: T) { .. }` — the typed-exception handling block
@@ -539,13 +547,6 @@ pub enum Stmt {
         pat: PatId,
         ty: Option<TypeId>,
         value: ExprId,
-        span: Span,
-    },
-    /// `for pat in iter { body }`.
-    For {
-        pat: PatId,
-        iter: ExprId,
-        body: Block,
         span: Span,
     },
     /// `return expr?`.
@@ -864,13 +865,6 @@ pub enum DoStmt {
     Let {
         pat: PatId,
         value: ExprId,
-        span: Span,
-    },
-    /// A spine `for pat in iter { body }` (Effect do blocks only).
-    For {
-        pat: PatId,
-        iter: ExprId,
-        body: Block,
         span: Span,
     },
     /// A bare expression statement.

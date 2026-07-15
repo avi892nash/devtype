@@ -100,6 +100,12 @@ type Effect<T>                                                // (foreign)
 function run<T>(e: Effect<T>) -> T
 function effectPure<A>(x: A) -> Effect<A>                     // Monad hook
 function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
+
+// Sequencing an Array<Effect<Unit>> (what a `for` comprehension over effects
+// collects): one effect that runs each in order.
+function sequenceAll(effects: Array<Effect<Unit>>) -> Effect<Unit>
+// The fused map-and-sequence form (no intermediate array).
+function traverseAll_<A>(xs: Array<A>, f: (A) -> Effect<Unit>) -> Effect<Unit>
 ```
 
 ## `Std.Except`

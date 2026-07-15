@@ -9,7 +9,7 @@
 //!
 //! The scan is a syntactic single-file pass (never JS type inference), so it
 //! sits on the check path without breaking the bundling firewall
-//! (`docs/foreign-functions.md` §8).
+//! (`docs/guide/16-ffi.md`, companion discovery).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ use crate::graph::{ModuleGraph, ModuleId, ModuleSource};
 /// The kernel-infrastructure export names of `Std.Prim` that are imported by
 /// generated glue / dev firewalls (never declared `foreign`, never called from
 /// tes). They are the sanctioned extra exports of the kernel companion
-/// (`docs/foreign-functions.md` §"extra exports").
+/// (`docs/guide/16-ffi.md` §"extra exports").
 const PRIM_INFRA_EXPORTS: &[&str] = &[
     "JsError",
     "TesTrustError",
@@ -264,7 +264,7 @@ fn is_std_file(graph: &ModuleGraph, mid: ModuleId, std_root: Option<&Path>) -> b
 
 /// The type-level rulings on a foreign SIGNATURE (independent of the
 /// companion): `E-FFI-BOUND`, `E-FFI-ROW`, `E-FFI-EXCEPT-SHAPE`,
-/// `W-FFI-GENERIC-RETURN`, `W-FFI-PHANTOM` (`docs/foreign-functions.md` §2).
+/// `W-FFI-GENERIC-RETURN`, `W-FFI-PHANTOM` (`docs/guide/16-ffi.md`, foreign signatures).
 fn lint_foreign_signature(ast: &Ast, fd: &ForeignDecl, interner: &Interner) -> Vec<Diag> {
     let mut out = Vec::new();
     let name_of = |s: tes_base::Symbol| interner.resolve(s).to_string();

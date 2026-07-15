@@ -99,7 +99,7 @@ pub struct HirTables {
 /// The resolved monad of a `do` block: which of the four compiler-known
 /// direct-style lowerings applies, or the dictionary path for a user monad.
 ///
-/// `docs/monads-and-effects.md` §1 (the four known monads) / §3.5 (dictionary).
+/// `docs/guide/13-do-notation.md`: the four known monads and the user-monad dictionary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoKind {
     /// `Option`/`Result` — flat early-return / labeled-break statements.
@@ -118,7 +118,7 @@ pub enum DoKind {
 }
 
 /// What a `?` operator propagates to — the innermost enclosing boundary it
-/// targets, per the C1–C9 table (`docs/monads-and-effects.md` §6). M7 codegen
+/// targets, per the C1–C9 table (`docs/guide/10-typed-exceptions.md`, the `?` table). M7 codegen
 /// picks early-return vs in-thunk short-circuit vs throw from this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QMarkTarget {
@@ -140,7 +140,7 @@ pub enum QMarkTarget {
     Throw,
 }
 
-/// Metadata about an `await` site for M7 codegen (`docs/monads-and-effects.md`
+/// Metadata about an `await` site for M7 codegen (`docs/guide/10-typed-exceptions.md`
 /// §5 calling convention).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AwaitInfo {
@@ -222,8 +222,6 @@ pub enum DeferKind {
     Pure,
     /// A `match` scrutinee (exhaustiveness is M5's).
     Match,
-    /// An effect-only `for` spine statement.
-    ForSpine,
 }
 
 /// A decoded literal value, for codegen.

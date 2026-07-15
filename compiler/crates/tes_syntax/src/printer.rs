@@ -981,6 +981,14 @@ impl<'a> Printer<'a> {
             } => self.write_if(cond, &then_block, else_),
             ExprKind::Match { scrutinee, arms } => self.write_match(scrutinee, &arms),
             ExprKind::Do { stmts, trailing } => self.write_do(&stmts, trailing),
+            ExprKind::For { pat, iter, body } => {
+                self.push("for ");
+                self.write_pat(pat);
+                self.push(" in ");
+                self.write_expr(iter);
+                self.push(" ");
+                self.write_block(&body);
+            }
             ExprKind::Pure(e) => {
                 self.push("pure(");
                 self.write_expr(e);
@@ -1129,17 +1137,6 @@ impl<'a> Printer<'a> {
                 self.push(" = ");
                 self.write_expr(*value);
             }
-            DoStmt::For {
-                pat, iter, body, ..
-            } => {
-                self.push("for ");
-                self.write_pat(*pat);
-                self.push(" in ");
-                self.write_expr(*iter);
-                self.push(" ");
-                let body = body.clone();
-                self.write_block(&body);
-            }
             DoStmt::Expr(e) => self.write_expr(*e),
         }
     }
@@ -1210,17 +1207,6 @@ impl<'a> Printer<'a> {
                 }
                 self.push(" = ");
                 self.write_expr(*value);
-            }
-            Stmt::For {
-                pat, iter, body, ..
-            } => {
-                self.push("for ");
-                self.write_pat(*pat);
-                self.push(" in ");
-                self.write_expr(*iter);
-                self.push(" ");
-                let body = body.clone();
-                self.write_block(&body);
             }
             Stmt::Return { value, .. } => {
                 self.push("return");

@@ -21,6 +21,7 @@ files give always-on incremental checking.
 
 | Date | Decision | Replaced / rejected |
 | --- | --- | --- |
+| 07-10 | **Language renamed to `tjs`** (user directive). Conventions: display name `tjs` (lowercase, npm/deno style); source extension `.tjs`; interface files `.tji`; config `tjs.json`; CLI binary `tjs`; cache dir `.tjs-cache/`; crates `tjs_*`; kernel classes `TjsRaise`/`TjsPanic`; loader globals `__tjsImport`/`__tjsInitManifest`; `Std.*` namespace unchanged. Known collision, accepted: the txiki.js runtime also ships a `tjs` binary. Mechanical repo-wide rename scheduled as its own batch | the name Flint, `.flint`/`.fli`/`flint.json`/`flint_*`/`FlintRaise` |
 | 07-02 | **Full immutability**: `let` only, no reassignment, no `while`; mutation solely via std `Ref<T>` in `Effect`; `for` is effect-only sugar | `let mut`, `while` |
 | 07-02 | **Module system**: `export` visibility (private by default), dotted-path imports, typed asset imports (`with { type: "json" }`), fallible typed `import(P)`, `.fli` incremental interfaces, tree-shaking as a theorem | `export default`, top-level await, side-effect-only imports |
 | 07-03 | **Two-layer monads**: `Monad` is a real trait (HKT-lite: ctor params only in trait heads, `_` holes only in impl heads); compiler-known instances get normative flat lowering; user monads take the dictionary path | monad transformers, general HKT, `From`-style implicit error conversion |

@@ -20,6 +20,7 @@
 
 mod emit;
 mod names;
+pub mod refs;
 
 use std::collections::BTreeMap;
 
@@ -27,6 +28,13 @@ use flint_base::Interner;
 use flint_check::{Analysis, ModuleId, TypeInfo};
 
 pub use emit::Emitter;
+pub use refs::{DeclRef, ImportEdge, ModuleRefs, ProjectRefs, ReexportEdge};
+
+/// Produce the whole-project reference sidecar (M9) — the structured artifact
+/// the bundler consumes so it never reparses emitted JS. See [`refs`].
+pub fn emit_refs(a: &Analysis, ti: &TypeInfo, itn: &Interner) -> ProjectRefs {
+    Emitter::new(a, ti, itn).emit_refs()
+}
 
 /// Emit one checked module to a JavaScript ES-module string.
 pub fn emit_module(a: &Analysis, ti: &TypeInfo, itn: &Interner, module: ModuleId) -> String {

@@ -66,9 +66,11 @@ pub struct Emitter<'a> {
     /// be told from a record-type construction (the checker types both
     /// structurally, so the type head alone does not distinguish them).
     variant_names: BTreeSet<Symbol>,
-    /// Trait method name -> the trait's `DefId` (for routing bound-polymorphic
-    /// and permissively-typed method calls through a dictionary).
-    trait_methods: HashMap<Symbol, DefId>,
+    /// Trait method name -> every trait `DefId` declaring a method of that name
+    /// (sorted; method names are not globally unique — std's derive traits
+    /// declare `show`/`eq`/… too). Used to route bound-polymorphic and
+    /// permissively-typed method calls through the right dictionary.
+    trait_methods: HashMap<Symbol, Vec<DefId>>,
     /// The module currently emitting (set by `emit_module`).
     cur_module: Cell<u32>,
     /// Cross-module value def-names referenced in the current module's body
@@ -80,6 +82,11 @@ pub struct Emitter<'a> {
     /// The current function/method's dictionary parameters: `trait DefId` ->
     /// the JS parameter name (`$Area`) threaded for a bound-polymorphic body.
     dict_params: RefCell<HashMap<DefId, String>>,
+    /// Cross-module DICTIONARY imports the current module's body produced
+    /// (`Xm.A -> {Show_Point}`): the orphan-home module of each concrete
+    /// instance referenced from another module. Printed as import lines and
+    /// recorded as sidecar `value_imports` edges.
+    dict_modules: RefCell<BTreeMap<String, BTreeSet<String>>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -108,11 +115,18 @@ impl<'a> Emitter<'a> {
                 }
                 Signature::Trait(ts) => {
                     for item in &ts.items {
-                        trait_methods.entry(item.name).or_insert(*d);
+                        trait_methods
+                            .entry(item.name)
+                            .or_insert_with(Vec::new)
+                            .push(*d);
                     }
                 }
                 _ => {}
             }
+        }
+        for v in trait_methods.values_mut() {
+            v.sort();
+            v.dedup();
         }
         Emitter {
             a,
@@ -128,6 +142,7 @@ impl<'a> Emitter<'a> {
             referenced_defs: RefCell::new(BTreeSet::new()),
             referenced_ns: RefCell::new(BTreeSet::new()),
             dict_params: RefCell::new(HashMap::new()),
+            dict_modules: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -156,17 +171,23 @@ impl<'a> Emitter<'a> {
     /// prims come from their owning std module's emitted JS (same `./std/<mod>.js`
     /// mirror scheme as any std import). `None` for a non-prim name.
     ///
-    /// DEFERRED (M9): these specifiers are ROOT-RELATIVE by M7 convention — an
-    /// emitted module is assumed to sit beside a `std/` directory. M9's bundler
-    /// materializes the real output layout and rewrites specifiers depth-aware;
-    /// a NESTED module (`App.Editor.Mount`) is NOT runnable from raw emit until
-    /// then. Do not add depth logic here.
+    /// These specifiers are ROOT-RELATIVE by M7 convention — an emitted module
+    /// is assumed to sit beside a `std/` directory (and a `runtime.js`). The M9
+    /// bundler ([`flint_bundle`]) materializes the real output layout and
+    /// rewrites every specifier depth-aware from each chunk file's actual
+    /// location, so a NESTED module (`App.Editor.Mount`) becomes runnable once
+    /// bundled. Do NOT add depth logic here — the root-relative form is the
+    /// stable contract the bundler's rewrite keys off of.
     fn prim_home(name: &str) -> Option<&'static str> {
         Some(match name {
             "FlintRaise" | "FlintPanic" | "normalizeRaise" | "JsError" => "./std/prim.ffi.js",
             "println" => "./std/console.js",
             "parseInt" | "intToString" | "numberToString" => "./std/number.js",
             "okOr" => "./std/option.js",
+            // The chunk loader is a bundler-owned asset (`runtime.js`); a module
+            // with an `import(P)` site pulls `__flintImport` from it. The entry
+            // chunk additionally wires `__flintInitManifest` (bundler glue).
+            "__flintImport" | "__flintInitManifest" => "./runtime.js",
             _ => return None,
         })
     }
@@ -229,7 +250,7 @@ impl<'a> Emitter<'a> {
     fn eq_dict_for(&self, head: &str) -> Option<String> {
         self.ti.instances.keys().find_map(|(tr, h)| {
             if self.def_name(*tr) == "Eq" && self.def_name(*h) == head {
-                Some(dict_name("Eq", head))
+                Some(self.instance_dict(*tr, *h))
             } else {
                 None
             }
@@ -244,8 +265,9 @@ impl<'a> Emitter<'a> {
     /// same dictionary path as any trait-method call — while monomorphic uses on
     /// primitives keep emitting native JS operators.
     fn generic_dict(&self, method: &str) -> Option<String> {
-        let tr = self.trait_methods.get(&self.itn.intern(method))?;
-        self.dict_params.borrow().get(tr).cloned()
+        let candidates = self.trait_methods.get(&self.itn.intern(method))?;
+        let dp = self.dict_params.borrow();
+        candidates.iter().find_map(|td| dp.get(td).cloned())
     }
 
     /// Resolve the dictionary JS expression for `trait_def` at a concrete or
@@ -255,10 +277,69 @@ impl<'a> Emitter<'a> {
     fn dict_for(&self, trait_def: DefId, ty: &Ty) -> Option<String> {
         if let Some(head) = self.ty_head_def(ty) {
             if self.ti.instances.contains_key(&(trait_def, head)) {
-                return Some(dict_name(&self.def_name(trait_def), &self.def_name(head)));
+                return Some(self.instance_dict(trait_def, head));
             }
         }
         self.dict_params.borrow().get(&trait_def).cloned()
+    }
+
+    /// The dictionary expression for a CONCRETE coherent instance — and, when
+    /// the instance lives in another module (the orphan-rule home), synthesize
+    /// the cross-module `import {{ Trait_Head }}` edge. Impl visibility is
+    /// derived (doc §a): the owning module exports the dictionary iff its trait
+    /// or head type is `export`, so the import resolves.
+    fn instance_dict(&self, trait_def: DefId, head: DefId) -> String {
+        let dn = dict_name(&self.def_name(trait_def), &self.def_name(head));
+        if let Some(row) = self.ti.instances.get(&(trait_def, head)) {
+            if row.module != self.cur_mid() {
+                let target = self.a.graph.module(row.module).path.clone();
+                let spec = self.module_mirror(&target);
+                self.extra_imports
+                    .borrow_mut()
+                    .entry(spec)
+                    .or_default()
+                    .insert(dn.clone());
+                self.dict_modules
+                    .borrow_mut()
+                    .entry(target)
+                    .or_default()
+                    .insert(dn.clone());
+            }
+        }
+        dn
+    }
+
+    /// The `./a/b/c.js` mirror specifier for a dotted module-path string.
+    fn module_mirror(&self, path: &str) -> String {
+        let segs: Vec<String> = path.split('.').map(|s| s.to_lowercase()).collect();
+        format!("./{}.js", segs.join("/"))
+    }
+
+    /// Whether the impl at `(trait_def, head)` is PUBLIC by the derived rule
+    /// (doc §a): its trait or its head type is `export`. Synthetic builtin defs
+    /// (out of the resolver's def table) count as exported.
+    fn impl_is_public(&self, trait_def: DefId, head: DefId) -> bool {
+        let exported = |d: DefId| {
+            self.a
+                .resolved
+                .defs
+                .get(d.0 as usize)
+                .map(|i| i.exported)
+                .unwrap_or(true)
+        };
+        exported(trait_def) || exported(head)
+    }
+
+    /// The instance-table key for the impl declared in `mid` as
+    /// `impl <tname><<hname>>`, if the checker registered it.
+    fn impl_key(&self, mid: ModuleId, tname: &str, hname: &str) -> Option<(DefId, DefId)> {
+        self.ti.instances.iter().find_map(|((tr, hd), row)| {
+            if row.module == mid && self.def_name(*tr) == tname && self.def_name(*hd) == hname {
+                Some((*tr, *hd))
+            } else {
+                None
+            }
+        })
     }
 
     /// The `FnSig` of a value def, if it is a function/ctor.
@@ -312,6 +393,7 @@ impl<'a> Emitter<'a> {
         self.extra_imports.borrow_mut().clear();
         self.referenced_defs.borrow_mut().clear();
         self.referenced_ns.borrow_mut().clear();
+        self.dict_modules.borrow_mut().clear();
         self.cur_module.set(mid.0);
         let default_ast;
         let ast = match self.ti.reassociated.get(&mid) {
@@ -362,6 +444,16 @@ impl<'a> Emitter<'a> {
                     let s = self.emit_impl(*trait_name, target, items, ast, mid);
                     body.push_str(&s);
                     body.push('\n');
+                    // Impl visibility is DERIVED (doc §a): the dictionary is
+                    // public iff its trait or its head type is `export`, so
+                    // cross-module bounded-generic callers can import it.
+                    let tname = self.sym(*trait_name);
+                    let hname = self.sym(target.head);
+                    if let Some((tr, hd)) = self.impl_key(mid, &tname, &hname) {
+                        if self.impl_is_public(tr, hd) {
+                            exports.push(dict_name(&tname, &hname));
+                        }
+                    }
                 }
                 DeclKind::Foreign(fd) => {
                     self.emit_foreign_wrapper(fd, &mut body);
@@ -411,6 +503,248 @@ impl<'a> Emitter<'a> {
             out.push_str(&format!("\nexport {{ {} }};\n", exports.join(", ")));
         }
         out
+    }
+
+    // ================================================================
+    // Reference sidecar (M9) — see `crate::refs`.
+    // ================================================================
+
+    /// Produce the per-module reference sidecar for the whole project. This
+    /// re-runs the emitter's resolution-aware lowering into a throwaway buffer
+    /// and snapshots the reference sets — it emits **no** JS and does not affect
+    /// [`Emitter::emit_module`] output.
+    pub fn emit_refs(&self) -> crate::refs::ProjectRefs {
+        let mut modules = BTreeMap::new();
+        let mut dyn_targets = BTreeSet::new();
+        // `import(P)` sites live in the file expression arenas; walk each file
+        // once (blocks share their file's arena, so gate on the file primary).
+        for mi in 0..self.a.graph.modules.len() {
+            let mid = ModuleId(mi as u32);
+            let refs = self.module_refs(mid);
+            modules.insert(refs.path.clone(), refs);
+        }
+        // Attribute each `import(P)` site to its file-primary module (block sites
+        // share the file arena, so the primary is the coarsest sound owner).
+        for fi in 0..self.a.graph.files.len() {
+            let primary = self
+                .a
+                .graph
+                .modules
+                .iter()
+                .find(|m| m.file == fi && !m.is_block)
+                .map(|m| m.path.clone());
+            let ast = &self.a.graph.files[fi].ast;
+            for i in 0..ast.expr_count() {
+                if let ExprKind::DynImport(path) = &ast.expr(ExprId(i as u32)).kind {
+                    let t = self.path_dotted(path);
+                    dyn_targets.insert(t.clone());
+                    if let Some(p) = &primary {
+                        if let Some(mr) = modules.get_mut(p) {
+                            mr.dyn_targets.insert(t);
+                        }
+                    }
+                }
+            }
+        }
+        crate::refs::ProjectRefs {
+            modules,
+            dyn_targets,
+        }
+    }
+
+    /// A dotted `ModulePath` string from a parsed path.
+    fn path_dotted(&self, path: &[PathSeg]) -> String {
+        path.iter()
+            .map(|s| self.sym(s.name))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    /// The reference sidecar for one module.
+    fn module_refs(&self, mid: ModuleId) -> crate::refs::ModuleRefs {
+        use crate::refs::{DeclRef, ImportEdge, ModuleRefs, ReexportEdge};
+        self.extra_imports.borrow_mut().clear();
+        self.referenced_defs.borrow_mut().clear();
+        self.referenced_ns.borrow_mut().clear();
+        self.dict_modules.borrow_mut().clear();
+        self.cur_module.set(mid.0);
+        let default_ast;
+        let ast = match self.ti.reassociated.get(&mid) {
+            Some(a) => a,
+            None => {
+                default_ast = self.a.graph.ast_of(mid).clone();
+                &default_ast
+            }
+        };
+        let decls = self.a.graph.module(mid).decls.clone();
+        let mut decl_refs: Vec<DeclRef> = Vec::new();
+        let mut reexports: Vec<ReexportEdge> = Vec::new();
+        let mut has_companion = false;
+
+        // Snapshot of the module-level reference set before a declaration, so
+        // the delta after it is exactly that declaration's references. The set
+        // only grows within a module, so a set-difference is the per-decl slice.
+        let snapshot = || self.referenced_defs.borrow().clone();
+        let delta = |before: &BTreeSet<String>| -> BTreeSet<String> {
+            self.referenced_defs
+                .borrow()
+                .difference(before)
+                .cloned()
+                .collect()
+        };
+
+        for did in decls.iter().copied() {
+            self.tmp.set(0);
+            let decl = ast.decl(did);
+            let exported = decl.exported;
+            match &decl.kind {
+                DeclKind::Fn(f) => {
+                    if let MethodName::Ident(fname) = f.name {
+                        let before = snapshot();
+                        let _ = self.emit_fn(fname, f, ast, mid);
+                        decl_refs.push(DeclRef {
+                            name: js_ident(&self.sym(fname)),
+                            exported,
+                            always_live: false,
+                            refs: delta(&before),
+                        });
+                    }
+                }
+                DeclKind::Let { name, value, .. } => {
+                    let before = snapshot();
+                    let _ = self.emit_let(*name, *value, ast, mid);
+                    decl_refs.push(DeclRef {
+                        name: js_ident(&self.sym(*name)),
+                        exported,
+                        always_live: false,
+                        refs: delta(&before),
+                    });
+                }
+                DeclKind::Enum { variants, .. } => {
+                    // Constructors are pure literals (no references); each
+                    // variant is its own live-or-dead binding, always retained
+                    // (a dead variant of a live enum is not a name-walk drop).
+                    for v in variants {
+                        decl_refs.push(DeclRef {
+                            name: js_ident(&self.sym(v.name)),
+                            exported: exported || v.exported,
+                            always_live: true,
+                            refs: BTreeSet::new(),
+                        });
+                    }
+                }
+                DeclKind::Impl {
+                    trait_name,
+                    target,
+                    items,
+                    ..
+                } => {
+                    let before = snapshot();
+                    let _ = self.emit_impl(*trait_name, target, items, ast, mid);
+                    let tname = self.sym(*trait_name);
+                    let hname = self.sym(target.head);
+                    let public = self
+                        .impl_key(mid, &tname, &hname)
+                        .map(|(tr, hd)| self.impl_is_public(tr, hd))
+                        .unwrap_or(false);
+                    decl_refs.push(DeclRef {
+                        name: dict_name(&tname, &hname),
+                        exported: public,
+                        always_live: true,
+                        refs: delta(&before),
+                    });
+                }
+                DeclKind::Foreign(fd) => {
+                    has_companion = true;
+                    let name = match fd {
+                        ForeignDecl::Fn { name, .. } | ForeignDecl::Let { name, .. } => *name,
+                        ForeignDecl::Type { .. } => continue,
+                    };
+                    let before = snapshot();
+                    let mut scratch = String::new();
+                    self.emit_foreign_wrapper(fd, &mut scratch);
+                    decl_refs.push(DeclRef {
+                        name: js_ident(&self.sym(name)),
+                        exported,
+                        always_live: true,
+                        refs: delta(&before),
+                    });
+                }
+                DeclKind::ReExport(re) => {
+                    let from = re.from.as_ref().map(|p| self.path_dotted(p));
+                    for it in &re.items {
+                        reexports.push(ReexportEdge {
+                            exported_name: js_ident(&self.sym(it.alias.unwrap_or(it.name))),
+                            from_module: from.clone(),
+                            source_name: js_ident(&self.sym(it.name)),
+                            is_type: it.is_type,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Runtime static-import edges: mirror `emit_imports`' liveness filter so
+        // the recorded edges equal the ones the emitter actually prints.
+        let refs = self.referenced_defs.borrow();
+        let ns = self.referenced_ns.borrow();
+        let file = self.a.graph.file_of(mid);
+        let mut value_imports: Vec<ImportEdge> = Vec::new();
+        for imp in &file.imports {
+            let target = self.path_dotted(&imp.path);
+            match &imp.tail {
+                Some(ImportTail::Alias(sym)) => {
+                    let local = self.sym(*sym);
+                    if ns.contains(&local) || refs.contains(&local) {
+                        value_imports.push(ImportEdge {
+                            module: target,
+                            names: Vec::new(),
+                        });
+                    }
+                }
+                Some(ImportTail::Items(items)) => {
+                    let mut names = Vec::new();
+                    for it in items {
+                        let name = self.sym(it.name);
+                        let local = self.sym(it.alias.unwrap_or(it.name));
+                        if refs.contains(&name) || ns.contains(&local) {
+                            names.push(js_ident(&local));
+                        }
+                    }
+                    if !names.is_empty() {
+                        value_imports.push(ImportEdge {
+                            module: target,
+                            names,
+                        });
+                    }
+                }
+                None => {}
+            }
+        }
+        drop(refs);
+        drop(ns);
+        // Cross-module dictionary references are real runtime import edges
+        // (synthesized, not source `import` statements) — record them so the
+        // chunk graph and tree-shaker see the dependency.
+        for (target, names) in self.dict_modules.borrow().iter() {
+            value_imports.push(ImportEdge {
+                module: target.clone(),
+                names: names.iter().cloned().collect(),
+            });
+        }
+        let std_specs = self.extra_imports.borrow().keys().cloned().collect();
+
+        ModuleRefs {
+            path: self.a.graph.module(mid).path.clone(),
+            is_block: self.a.graph.module(mid).is_block,
+            has_companion,
+            decls: decl_refs,
+            value_imports,
+            reexports,
+            std_specs,
+            dyn_targets: BTreeSet::new(),
+        }
     }
 
     /// The companion file base name for a module: its last dotted path segment
@@ -480,9 +814,11 @@ impl<'a> Emitter<'a> {
     /// Mirror a dotted module path to a relative JS specifier: `Std.Array` ->
     /// `./std/array.js` (segments lowercased, joined by `/`).
     ///
-    /// DEFERRED (M9): root-relative by M7 convention (no `../` depth awareness
-    /// for the importing module's own nesting). M9's bundler materializes and
-    /// rewrites real paths; do not change this logic here.
+    /// This root-relative form is the M7 convention and the **stable contract**
+    /// the M9 bundler ([`flint_bundle`]) keys off of: it reverses this mirror to
+    /// recover the target module, then rewrites the specifier depth-aware from
+    /// each chunk file's real `dist/` location. Keep it root-relative here — the
+    /// depth awareness lives in the bundler, not the emitter.
     fn mirror_path(&self, path: &[PathSeg]) -> String {
         let segs: Vec<String> = path
             .iter()
@@ -1831,10 +2167,23 @@ impl<'a> Emitter<'a> {
         if !intercept {
             return None;
         }
-        let trait_def = *self.trait_methods.get(&method)?;
+        // Method names are NOT globally unique across traits (std's derive
+        // traits declare `show`, `eq`, …), so resolve against every candidate
+        // trait declaring this method: a concrete receiver picks the candidate
+        // with a coherent instance; a bound-generic receiver picks the candidate
+        // whose dictionary is threaded into the enclosing body.
+        let candidates = self.trait_methods.get(&method)?;
         let recv = receiver?;
         let ty = s.tables.expr_ty.get(&recv)?;
-        self.dict_for(trait_def, ty)
+        if let Some(head) = self.ty_head_def(ty) {
+            for td in candidates {
+                if self.ti.instances.contains_key(&(*td, head)) {
+                    return Some(self.instance_dict(*td, head));
+                }
+            }
+        }
+        let dp = self.dict_params.borrow();
+        candidates.iter().find_map(|td| dp.get(td).cloned())
     }
 
     /// Dictionary arguments to prepend to a call of a bound-generic function:
@@ -1925,7 +2274,7 @@ impl<'a> Emitter<'a> {
         let _ = call_e;
         match instance {
             Some((_tr, head)) => {
-                let dn = dict_name(&self.def_name(trait_def), &self.def_name(head));
+                let dn = self.instance_dict(trait_def, head);
                 format!("{dn}.{}({})", self.sym(method), args.join(", "))
             }
             // A bound-generic method with no concrete instance routes through
@@ -1964,12 +2313,20 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Await(inner) => {
                 let operand = self.lower_val(s, *inner, out, ind);
-                let direct = s
-                    .tables
-                    .awaits
-                    .get(&e)
-                    .map(|i| i.direct_async_callee)
-                    .unwrap_or(true);
+                // `await import(P)` awaits the `__flintImport(...)` call
+                // directly — it already yields a `Promise<Result<…>>`, so the
+                // thunk-invoking `()` the plain-async path would append must NOT
+                // be emitted (it would call the resolved `Result`).
+                let is_dyn = matches!(
+                    &s.ast.expr(strip_paren(s, *inner)).kind,
+                    ExprKind::DynImport(_)
+                );
+                let direct = is_dyn
+                    || s.tables
+                        .awaits
+                        .get(&e)
+                        .map(|i| i.direct_async_callee)
+                        .unwrap_or(true);
                 if direct {
                     format!("await {operand}")
                 } else {
@@ -2056,14 +2413,18 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// `import(A.B)` — the cold `Promise<Result<Module, ImportError>>` adapter
-    /// over native `import()` (docs/compile-to-js.md dynamic-import §). The full
-    /// chunk-aware loader is M9; this emits the direct wrapper the docs show.
+    /// `import(A.B)` — the `Promise<Result<Module, ImportError>>` adapter over
+    /// native `import()` routed through the bundler's shared `__flintImport`
+    /// loader (`docs/modules-and-bundling.md` §e, §i). The loader takes the
+    /// site's literal-specifier thunk, an identity projection (`m.member` lowers
+    /// to `ns.member`, so members stay shakeable across the async split), and
+    /// per-site `opts`. The root-relative `import("./…")` specifier is rewritten
+    /// to the hashed chunk path by the bundler; the identity view means no eager
+    /// re-projection pins the target's exports.
     fn lower_dynimport(&self, path: &[PathSeg]) -> String {
         let spec = self.mirror_path(path);
-        format!(
-            "() => import(\"{spec}\").then((m) => ({{ tag: \"Ok\", _0: m }}), (e) => ({{ tag: \"Err\", _0: e }}))"
-        )
+        self.use_prim("__flintImport");
+        format!("__flintImport(() => import(\"{spec}\"), (ns) => ns, {{}})")
     }
 
     /// The `Ok`/`Some` constructor tag a `do` block's `pure`/trailing lifts
@@ -2496,6 +2857,15 @@ impl<'a> Emitter<'a> {
 
 fn push(out: &mut Vec<String>, ind: usize, s: &str) {
     out.push(format!("{}{}", "  ".repeat(ind), s));
+}
+
+/// Peel `(…)` grouping to reach the carried expression (used to see through a
+/// parenthesized `import(P)` under `await`).
+fn strip_paren(s: Src, mut e: ExprId) -> ExprId {
+    while let ExprKind::Paren(inner) = &s.ast.expr(e).kind {
+        e = *inner;
+    }
+    e
 }
 
 /// Whether a subtree contains an effect construct that requires

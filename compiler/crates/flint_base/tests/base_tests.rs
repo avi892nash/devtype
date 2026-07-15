@@ -259,13 +259,15 @@ fn err_code_inventory_count() {
     // 2026-07-08 revision: +E-OP-RESERVED, +E-OP-DUP (57 -> 59).
     // 2026-07-08 Batch C: -E-AMBIGUOUS-METHOD (UFCS resolution removed; a
     // method call can no longer be ambiguous) (59 -> 58).
-    assert_eq!(ErrCode::ALL.len(), 58, "unexpected ErrCode inventory size");
+    // M9 bundler: +W-CHUNK-GROUP-UNKNOWN (a splitting.groups entry naming a
+    // module that matches nothing) (58 -> 59).
+    assert_eq!(ErrCode::ALL.len(), 59, "unexpected ErrCode inventory size");
 
     let warnings = ErrCode::ALL
         .iter()
         .filter(|c| c.severity() == Severity::Warning)
         .count();
-    assert_eq!(warnings, 8, "unexpected warning count");
+    assert_eq!(warnings, 9, "unexpected warning count");
 }
 
 #[test]
@@ -289,10 +291,10 @@ fn err_code_severity_agrees_with_prefix() {
 
 #[test]
 fn err_code_extensions_are_the_only_uncited() {
-    // E-PARSE, E-MATCH-EXHAUST, and the M4 body-type-checking family are
-    // compiler extensions: the spec describes the rule but assigns no code.
-    // They must be the ONLY variants without a spec citation; every other code
-    // is spec-assigned.
+    // E-PARSE, E-MATCH-EXHAUST, the M4 body-type-checking family, and the M9
+    // W-CHUNK-GROUP-UNKNOWN config lint are compiler extensions: the spec
+    // describes the rule but assigns no code. They must be the ONLY variants
+    // without a spec citation; every other code is spec-assigned.
     let uncited: Vec<&str> = ErrCode::ALL
         .iter()
         .filter(|c| !c.spec_cited())
@@ -310,6 +312,7 @@ fn err_code_extensions_are_the_only_uncited() {
             "E-UNKNOWN-FIELD",
             "E-LAMBDA-INFER",
             "E-PRIVATE-FIELD",
+            "W-CHUNK-GROUP-UNKNOWN",
         ],
         "the compiler extensions must be exactly E-PARSE, E-MATCH-EXHAUST, and the M4 body family"
     );

@@ -28,6 +28,14 @@ pub struct Config {
     pub project_root: PathBuf,
     /// Schema version (`version` field). `1` for the current schema.
     pub version: u32,
+    /// `target` — the emission target (`"esm"`). Consumed by the M9 bundler.
+    pub target: String,
+    /// `outDir` — the build output directory (relative to `project_root`),
+    /// resolved to an absolute path. Consumed by the M9 bundler.
+    pub out_dir: Option<PathBuf>,
+    /// `publicPath` — the URL prefix chunks are served under (default `/`).
+    /// Consumed by the M9 bundler for `import(P)` chunk URLs.
+    pub public_path: String,
     /// `entries` — named build entry points, each naming a root module path.
     pub entries: BTreeMap<String, Entry>,
     /// `aliases` — `ModulePath`-prefix → directory (relative to `project_root`).
@@ -218,6 +226,20 @@ impl Config {
         }
 
         let version = obj.get("version").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+        let target = obj
+            .get("target")
+            .and_then(|v| v.as_str())
+            .unwrap_or("esm")
+            .to_string();
+        let out_dir = obj
+            .get("outDir")
+            .and_then(|v| v.as_str())
+            .map(|d| project_root.join(d));
+        let public_path = obj
+            .get("publicPath")
+            .and_then(|v| v.as_str())
+            .unwrap_or("/")
+            .to_string();
 
         // entries: { name: { module, env? } }
         let mut entries = BTreeMap::new();
@@ -277,6 +299,9 @@ impl Config {
             Config {
                 project_root,
                 version,
+                target,
+                out_dir,
+                public_path,
                 entries,
                 aliases,
                 sealed,

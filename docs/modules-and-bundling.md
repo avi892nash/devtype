@@ -633,9 +633,13 @@ manual grouping, not an error).
 Determinism: module ids are canonical dotted `ModulePath` strings; within a chunk,
 modules are topologically ordered with lexicographic tie-breaks; owner-sets are
 sorted before hashing; export order is source order. Output files are
-`<name>.<blake3-hash>.js`, so identical inputs yield byte-identical output and
-unrelated changes don't churn a leaf chunk's hash (child hashes are injected via the
-manifest indirection).
+`<name>.<blake3-hash>.js`, so identical inputs yield byte-identical output. A
+chunk that references another — statically or via `import(P)` — embeds the
+target's **hashed filename at emit time** (§e), so chunks are hashed in
+dependency order and a child's content change re-hashes its importers up the
+reference chain; that cascade is intended. The manifest is consumed only for
+prefetch/preload hints and `deps` preloading, never to compute an `import()`
+argument (§e, §i).
 
 **Tree-shaking is a theorem, not a heuristic.** Three language invariants make
 dead-`export`-member elimination provable by *local* analysis:

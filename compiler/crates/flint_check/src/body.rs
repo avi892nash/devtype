@@ -2032,6 +2032,20 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
         }
     }
 
+    /// Whether an `await` operand is a call that resolved through the
+    /// PERMISSIVE path (`Resolution::Unknown` at the call site): a `Module<P>`
+    /// member call or an opaque/foreign field call. Such calls hit native JS
+    /// async members whose Promise is hot — see the `check_await` caller.
+    fn awaits_permissive_call(&self, ast: &Ast, e: ExprId) -> bool {
+        match &ast.expr(e).kind {
+            ExprKind::Paren(i) => self.awaits_permissive_call(ast, *i),
+            ExprKind::Call { .. } => {
+                matches!(self.tables.resolutions.get(&e), Some(Resolution::Unknown))
+            }
+            _ => false,
+        }
+    }
+
     /// Recognize the monad of a `do` block from its expected head + args:
     /// nominal identity against std `Option`/`Result`/`Effect`/`Promise`, else
     /// a `(Monad, head)` instance lookup, else `None` (`E-NO-MONAD`).
@@ -2381,8 +2395,17 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
             );
         }
         let inner_ty = self.infer(ast, inner);
-        let (callee_async, callee_throws) =
-            self.effect_of_expr(ast, inner).unwrap_or((false, None));
+        let (callee_async, callee_throws) = match self.effect_of_expr(ast, inner) {
+            Some(eff) => eff,
+            // No recorded effect. A CALL that resolved PERMISSIVELY (a
+            // `Module<P>` member, a foreign/opaque field — `Resolution::Unknown`
+            // at the site) is a native JS async member: its Promise is HOT and
+            // must be awaited directly (no thunk invoke). Everything else — a
+            // first-class `Promise` VALUE, or a call through a local fn-typed
+            // value returning one — keeps Flint's cold-thunk convention
+            // (`await x` lowers to `await x()`).
+            None => (self.awaits_permissive_call(ast, inner), None),
+        };
         // `await` on a value that is neither a `Promise<_>` nor an async call is
         // a type error when the operand's type is *concrete* and known not to be
         // awaitable (`await 5`). An unresolved / opaque / foreign operand (a

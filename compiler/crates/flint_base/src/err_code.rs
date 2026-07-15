@@ -159,6 +159,10 @@ pub enum ErrCode {
     /// Split points with the same name disagree on their `groups` key.
     /// `docs/modules-and-bundling.md` §chunking (`E-CHUNK-CONFLICT`).
     ChunkConflict,
+    /// A `splitting.groups` entry names a module path that matches no
+    /// discovered module (compiler extension; the group entry is ignored).
+    /// `docs/modules-and-bundling.md` §h (`W-CHUNK-GROUP-UNKNOWN`).
+    ChunkGroupUnknown,
     /// A `foreign` member declared in a non-primary module block; the `.ffi.js`
     /// companion is a per-file contract, so foreign members are
     /// primary-module-only. `grammar/flint.ebnf` (`ModuleBlock`);
@@ -275,6 +279,7 @@ impl ErrCode {
         ErrCode::PrivateLeak,
         ErrCode::InitCycle,
         ErrCode::ChunkConflict,
+        ErrCode::ChunkGroupUnknown,
         ErrCode::FfiNested,
         ErrCode::FfiMissing,
         ErrCode::FfiNofile,
@@ -338,6 +343,7 @@ impl ErrCode {
             ErrCode::PrivateLeak => "E-PRIVATE-LEAK",
             ErrCode::InitCycle => "E-INIT-CYCLE",
             ErrCode::ChunkConflict => "E-CHUNK-CONFLICT",
+            ErrCode::ChunkGroupUnknown => "W-CHUNK-GROUP-UNKNOWN",
             ErrCode::FfiNested => "E-FFI-NESTED",
             ErrCode::FfiMissing => "E-FFI-MISSING",
             ErrCode::FfiNofile => "E-FFI-NOFILE",
@@ -376,7 +382,8 @@ impl ErrCode {
             | ErrCode::FfiEval
             | ErrCode::FfiGenericReturn
             | ErrCode::FfiPhantom
-            | ErrCode::MatchUnreachable => Severity::Warning,
+            | ErrCode::MatchUnreachable
+            | ErrCode::ChunkGroupUnknown => Severity::Warning,
 
             ErrCode::Parse
             | ErrCode::MatchExhaust
@@ -448,6 +455,7 @@ impl ErrCode {
                 | ErrCode::UnknownField
                 | ErrCode::LambdaInfer
                 | ErrCode::PrivateField
+                | ErrCode::ChunkGroupUnknown
         )
     }
 }

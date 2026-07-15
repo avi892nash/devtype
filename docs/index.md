@@ -94,6 +94,7 @@ That module compiles to plain ESM — tagged objects for the enum, a direct
   - [JS output](reference/js-output.md) — tes → JavaScript, construct by construct
   - [Interface files (`.tei`)](reference/interfaces.md) — incremental compilation
   - [Bundling](reference/bundling.md) — chunks, hashing, the manifest, the loader
+  - [Releasing](reference/releasing.md) — the npm distribution pipeline (tag → CI → publish)
 - **Internals** — [compiler architecture](internals/architecture.md).
 - **Design history** — [`DECISIONS.md`](DECISIONS.md) records what was decided
   and what was deliberately rejected. The rest of the documentation describes the

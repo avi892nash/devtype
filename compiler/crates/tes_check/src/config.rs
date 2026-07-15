@@ -202,7 +202,14 @@ impl Config {
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| PathBuf::from("."));
-        Config::from_str(&text, project_root)
+        let (mut cfg, warnings) = Config::from_str(&text, project_root)?;
+        // Std-location fallback chain: an explicit `Std` alias in tes.json wins;
+        // otherwise fall back to the `TES_STD_DIR` env var (set by the npm bin
+        // wrapper to the std/ directory bundled alongside the binary). This lets
+        // an npm-installed CLI compile projects whose tes.json carries no `Std`
+        // alias.
+        apply_std_fallback(&mut cfg, std::env::var_os("TES_STD_DIR").map(PathBuf::from));
+        Ok((cfg, warnings))
     }
 
     /// Parse config from a JSON string with an explicit project root.
@@ -352,6 +359,20 @@ impl Config {
     }
 }
 
+/// Apply the `Std` alias fallback: if the loaded config has no explicit `Std`
+/// alias and a fallback directory is supplied (from the `TES_STD_DIR` env var),
+/// register it. The path is used verbatim (already absolute, pointing at the
+/// std/ directory shipped alongside the installed binary) rather than being
+/// joined to `project_root`. An explicit `Std` alias in tes.json always wins.
+pub fn apply_std_fallback(cfg: &mut Config, std_dir: Option<PathBuf>) {
+    if cfg.aliases.contains_key("Std") {
+        return;
+    }
+    if let Some(dir) = std_dir {
+        cfg.aliases.insert("Std".to_string(), dir);
+    }
+}
+
 /// Whether `prefix` is a *strict* dotted-segment prefix of `path`
 /// (`App.Editor` is a strict prefix of `App.Editor.Mount`, but not of itself,
 /// nor of `App.EditorPane`).
@@ -369,4 +390,45 @@ pub fn is_strict_path_prefix(prefix: &str, path: &str) -> bool {
 /// sealed leaf `b` is legal (same subtree = ok).
 pub fn same_or_under(prefix: &str, path: &str) -> bool {
     prefix == path || is_strict_path_prefix(prefix, path)
+}
+
+#[cfg(test)]
+mod std_fallback_tests {
+    use super::*;
+
+    fn empty_cfg() -> Config {
+        Config::from_str("{}", PathBuf::from("/proj")).unwrap().0
+    }
+
+    #[test]
+    fn fallback_registers_std_when_absent() {
+        let mut cfg = empty_cfg();
+        assert!(!cfg.aliases.contains_key("Std"));
+        apply_std_fallback(&mut cfg, Some(PathBuf::from("/opt/tes/std")));
+        assert_eq!(cfg.aliases.get("Std"), Some(&PathBuf::from("/opt/tes/std")));
+    }
+
+    #[test]
+    fn explicit_std_alias_wins_over_fallback() {
+        let (mut cfg, _w) = Config::from_str(
+            r#"{"aliases":{"Std":"vendor/std"}}"#,
+            PathBuf::from("/proj"),
+        )
+        .unwrap();
+        let explicit = cfg.aliases.get("Std").cloned();
+        apply_std_fallback(&mut cfg, Some(PathBuf::from("/opt/tes/std")));
+        // The project's explicit alias (joined to project_root) is untouched.
+        assert_eq!(cfg.aliases.get("Std"), explicit.as_ref());
+        assert_eq!(
+            cfg.aliases.get("Std"),
+            Some(&PathBuf::from("/proj/vendor/std"))
+        );
+    }
+
+    #[test]
+    fn no_fallback_dir_leaves_std_absent() {
+        let mut cfg = empty_cfg();
+        apply_std_fallback(&mut cfg, None);
+        assert!(!cfg.aliases.contains_key("Std"));
+    }
 }

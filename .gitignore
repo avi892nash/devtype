@@ -2,3 +2,9 @@ compiler/target/
 node_modules/
 .tes/
 .tes-cache/
+
+# Release staging: std/ is copied into the main npm package at pack time, and
+# platform packages/tarballs are stamped under npm/dist by the release scripts.
+npm/tes-lang/std/
+npm/dist/
+*.tgz

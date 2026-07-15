@@ -1,0 +1,209 @@
+name: release
+
+# Cut a release by pushing a version tag (created after running
+# scripts/release/version.mjs and committing the bump):
+#
+#   git tag v1.2.3 && git push origin v1.2.3
+#
+# The tag's version MUST match the version already committed in Cargo.toml /
+# package.json (version.mjs keeps them in lockstep). CI derives VERSION from the
+# tag and stamps it into every platform package.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # attach the .vsix to the GitHub release
+  id-token: write # npm provenance (OIDC)
+
+jobs:
+  # ── 1. Build the native compiler for every target and stamp its platform pkg ──
+  build:
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-14
+            target: aarch64-apple-darwin
+            cross: false
+          - platform: darwin-x64
+            runner: macos-13
+            target: x86_64-apple-darwin
+            cross: false
+          - platform: linux-x64-gnu
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            cross: false
+          - platform: linux-arm64-gnu
+            runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            cross: true
+          - platform: linux-x64-musl
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cross: true
+          - platform: win32-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            cross: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Derive version from tag
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # `cross` gives us zero-fuss aarch64 and musl builds without wrangling
+      # cross-linkers on the runner.
+      - name: Install cross
+        if: matrix.cross == true
+        run: cargo install cross --locked
+
+      - name: Build (native)
+        if: matrix.cross == false
+        working-directory: compiler
+        run: cargo build --release -p tes_cli --target ${{ matrix.target }}
+
+      - name: Build (cross)
+        if: matrix.cross == true
+        working-directory: compiler
+        run: cross build --release -p tes_cli --target ${{ matrix.target }}
+
+      - name: Resolve binary path
+        id: bin
+        shell: bash
+        run: |
+          if [ "${{ matrix.platform }}" = "win32-x64" ]; then
+            echo "path=compiler/target/${{ matrix.target }}/release/tes.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=compiler/target/${{ matrix.target }}/release/tes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stamp platform package
+        shell: bash
+        run: |
+          node scripts/release/gen-platform-pkgs.mjs \
+            --platform ${{ matrix.platform }} \
+            --version ${{ steps.ver.outputs.version }} \
+            --binary ${{ steps.bin.outputs.path }} \
+            --out-dir npm/dist
+
+      - name: Upload platform package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.platform }}
+          path: npm/dist/@tes-lang/${{ matrix.platform }}
+          if-no-files-found: error
+
+  # ── 2. Publish all platform packages, then the main package ──
+  publish-npm:
+    name: publish to npm
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Derive version from tag
+        id: ver
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download platform package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: npm/dist/@tes-lang
+          merge-multiple: false
+
+      # download-artifact nests each under its artifact name; flatten to
+      # npm/dist/@tes-lang/<platform>.
+      - name: Flatten artifact layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd npm/dist/@tes-lang
+          for d in pkg-*; do
+            plat="${d#pkg-}"
+            mv "$d" "$plat"
+          done
+          ls -la
+
+      # Platform packages first — the main package's optionalDependencies must
+      # resolve on the registry by the time it is published.
+      - name: Publish platform packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in npm/dist/@tes-lang/*/; do
+            echo "publishing $dir"
+            npm publish --provenance --access public "$dir"
+          done
+
+      - name: Assemble + publish main package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Ship the std library inside the main package.
+          rm -rf npm/tes-lang/std
+          cp -R compiler/std npm/tes-lang/std
+          npm publish --provenance --access public npm/tes-lang
+
+  # ── 3. Package the VS Code extension and attach the .vsix to the release ──
+  vscode-extension:
+    name: package vscode extension
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      HAS_VSCE_PAT: ${{ secrets.VSCE_PAT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Package extension
+        working-directory: editors/vscode-tes
+        run: vsce package --out ../../tes-vscode.vsix
+
+      - name: Attach .vsix to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: tes-vscode.vsix
+
+      # Marketplace publish is a MANUAL step by default (see
+      # docs/reference/releasing.md). Enable it by setting the VSCE_PAT secret;
+      # the job below no-ops when the secret is absent.
+      - name: Publish to VS Code Marketplace (optional)
+        if: env.HAS_VSCE_PAT == 'true'
+        working-directory: editors/vscode-tes
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: vsce publish --packagePath ../../tes-vscode.vsix

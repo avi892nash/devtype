@@ -1,0 +1,13 @@
+[package]
+name = "tes_types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tes_base = { workspace = true }
+tes_syntax = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }

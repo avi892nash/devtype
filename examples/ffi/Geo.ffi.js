@@ -1,12 +1,12 @@
 // Geo.ffi.js — hand-written companion for module App.Geo (developer-owned ESM).
 // Top level: declarations only (E-FFI-TOPLEVEL) — it runs at chunk load.
-// Exports must match the `foreign` value members of Geo.flint 1:1 by name.
+// Exports must match the `foreign` value members of Geo.tes 1:1 by name.
 // NOTE: throwing/rejecting INSIDE these function bodies is legal and expected —
-// the Flint side declares Except-shaped returns and the compiler-generated
+// the tes side declares Except-shaped returns and the compiler-generated
 // firewall (in the glue, not here) reifies failures into Err(JsError).
 //
 // PRIM model (docs/proposals/js-alignment-revision.md item 12): there is no
-// `@flint/runtime` package. A companion builds the tiny tagged shapes INLINE —
+// `@tes/runtime` package. A companion builds the tiny tagged shapes INLINE —
 // `Some(x)` is `{ tag: "Some", _0: x }`, `None` is `{ tag: "None" }`, `unit` is
 // `undefined` — exactly as the emitter does; the null firewall `fromNullable`
 // is a one-liner (strict `=== null`/`undefined`, never `== null`).
@@ -29,7 +29,7 @@ export const currentPosition = (timeoutMs) =>
   new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
       (p) => { const c = toCoords(p); _state.last = c; resolve(c); },
-      reject,               // rejecting is fine: the Flint side is Except-typed,
+      reject,               // rejecting is fine: the tes side is Except-typed,
                             // so the generated firewall reifies this into Err
       { timeout: timeoutMs });
   });

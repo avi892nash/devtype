@@ -1,5 +1,5 @@
 error[E-COHERENCE-DUP]: duplicate binding `answer`
-   --> input.flint:12:5
+   --> input.tes:12:5
     |
  12 | let answer = 42  // primary on line 12 (two digits)
     |     ^^^^^^ first bound here on line 12

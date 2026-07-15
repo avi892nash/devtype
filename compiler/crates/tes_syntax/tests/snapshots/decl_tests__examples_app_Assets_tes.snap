@@ -1,0 +1,5 @@
+---
+source: crates/tes_syntax/tests/decl_tests.rs
+expression: sexp
+---
+(file (module App.Config) (export record AppConfig = (rec (export title: (app String)) (export maxItems: (app Int)))))

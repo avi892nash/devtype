@@ -1,15 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/flint_base",
-    "crates/flint_syntax",
-    "crates/flint_types",
-    "crates/flint_check",
-    "crates/flint_ffi",
-    "crates/flint_codegen",
-    "crates/flint_bundle",
-    "crates/flint_cli",
-    "crates/flint_playground",
+    "crates/tes_base",
+    "crates/tes_syntax",
+    "crates/tes_types",
+    "crates/tes_check",
+    "crates/tes_ffi",
+    "crates/tes_codegen",
+    "crates/tes_bundle",
+    "crates/tes_cli",
+    "crates/tes_playground",
 ]
 
 [workspace.package]
@@ -18,9 +18,9 @@ version = "0.0.0"
 license = "MIT"
 
 [workspace.dependencies]
-# Real dependencies used by flint_base and future crates. Only flint_base
+# Real dependencies used by tes_base and future crates. Only tes_base
 # pulls in what it needs today; the stub crates stay dependency-free except
-# for flint_base itself.
+# for tes_base itself.
 rayon = "1.10"
 blake3 = "1.5"
 serde = { version = "1.0", features = ["derive"] }
@@ -34,10 +34,10 @@ flate2 = "1.0"
 insta = "1.40"
 
 # Internal crates, referenced by path so members can depend on each other.
-flint_base = { path = "crates/flint_base" }
-flint_syntax = { path = "crates/flint_syntax" }
-flint_types = { path = "crates/flint_types" }
-flint_check = { path = "crates/flint_check" }
-flint_ffi = { path = "crates/flint_ffi" }
-flint_codegen = { path = "crates/flint_codegen" }
-flint_bundle = { path = "crates/flint_bundle" }
+tes_base = { path = "crates/tes_base" }
+tes_syntax = { path = "crates/tes_syntax" }
+tes_types = { path = "crates/tes_types" }
+tes_check = { path = "crates/tes_check" }
+tes_ffi = { path = "crates/tes_ffi" }
+tes_codegen = { path = "crates/tes_codegen" }
+tes_bundle = { path = "crates/tes_bundle" }

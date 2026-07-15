@@ -1,7 +1,7 @@
 {
   "code": "W-FFI-GENERIC-RETURN",
   "message": "a bare type-variable return is the structural null-leak dev assertions cannot see",
-  "source": "input.flint",
+  "source": "input.tes",
   "primary": {
     "start": 49,
     "end": 50

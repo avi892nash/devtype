@@ -3,7 +3,7 @@
 One file is one module. The module header names it, and the name maps to the
 file's location on disk. Everything is private until you `export` it.
 
-```flint
+```tes
 module Auth.Session
 
 import Std.String (isEmpty)
@@ -33,15 +33,15 @@ function mint(user) { return `tok:${user}`; }
 export { Admin, Member, Guest, maxTries, login };
 ```
 
-One Flint module compiles to one ES module. Only `export`ed names appear in the
+One tes module compiles to one ES module. Only `export`ed names appear in the
 trailing `export { … }`; `mint` is not exported, so it stays a plain local
 function. Module-level `let` needs a type annotation and a single name, since it
 is a declaration boundary printed into the module's interface.
 
 ## The header maps to the file path
 
-`module Auth.Session` lives at `Auth/Session.flint` under the source root that
-`Auth` resolves to in [`flint.json`](../reference/config.md). Modules are
+`module Auth.Session` lives at `Auth/Session.tes` under the source root that
+`Auth` resolves to in [`tes.json`](../reference/config.md). Modules are
 addressed by their dotted path, never by relative strings — `import Auth.Session`,
 not `import "../auth/session"`. Raw string specifiers exist in exactly one place:
 inside `.ffi.js` companion files (see [FFI](./16-ffi.md)).
@@ -51,7 +51,7 @@ inside `.ffi.js` companion files (see [FFI](./16-ffi.md)).
 Imports come right after the header. There is one import form, with an optional
 tail:
 
-```flint
+```tes
 import Std.Array (first, map)          // selective
 import Std.Array (first as head)       // selective + rename
 import Std.Array as A                    // namespace: use A.first
@@ -68,7 +68,7 @@ There is no `import type`. The compiler works out, from actual uses, which
 imported names are used only in type positions, and emits **no runtime import**
 for those:
 
-```flint
+```tes
 import Domain.UserId (UserId)     // used only in signatures below
 // => the emitted JS has NO import of Domain.UserId
 ```
@@ -83,7 +83,7 @@ to each other's types freely.
 The re-export forms list a module's public surface in one place, and mirror
 TypeScript's syntax exactly:
 
-```flint
+```tes
 export { login, User }                        // upgrade two local names to public
 export { login as signIn }                    // rename a local item on export
 export { User } from Domain.User              // selective re-export
@@ -122,7 +122,7 @@ or variants. Omit that, and the type exports as *name only* — consumers can ho
 and pass a value but cannot construct it or match on it. This is the standard
 "opaque type, smart constructor" pattern, uniform across records and enums:
 
-```flint
+```tes
 export type Raw = { export text: String }
 export type Clean = { export text: String }
 
@@ -149,7 +149,7 @@ A `module` block inside a file is a *real child module*. A block named `Types`
 inside `App.Geo` is the module `App.Geo.Types` — its own interface, its own
 emitted JS module, its own chunk identity:
 
-```flint
+```tes
 module App.Geo
 
 // Shared code in the primary module is visible to every block below,
@@ -190,10 +190,10 @@ For a whole feature folder meant to load as one unit, reach for sealing instead.
 ## Sealed subtrees
 
 A sealed subtree extends "you cannot import around this boundary" from one file to
-a whole directory. It is configured in `flint.json`, not written in source:
+a whole directory. It is configured in `tes.json`, not written in source:
 
 ```jsonc
-// flint.json
+// tes.json
 { "sealed": ["App.Editor"] }
 ```
 
@@ -208,9 +208,9 @@ sneaks into the subtree. Details are in [reference/bundling](../reference/bundli
 
 Assets — JSON, text, a URL, or raw bytes — come in through the static import rule
 with a typed `with { … }` attribute. The kind is visible at the call site; the
-[`flint.json assets`](../reference/config.md) rule supplies the Flint type:
+[`tes.json assets`](../reference/config.md) rule supplies the tes type:
 
-```flint
+```tes
 import App.Config (AppConfig)
 import Assets.Config (config) with { type: "json" }   // config : AppConfig
 import Std.Meta (meta)
@@ -228,10 +228,10 @@ Because an asset binds a pure value, an unreferenced asset tree-shakes away.
 
 ## In JavaScript terms
 
-A Flint module is an ES module: one file, named exports, no default export. The
+A tes module is an ES module: one file, named exports, no default export. The
 mapping to the JavaScript you know:
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `import Std.Array (first)` | `import { first } from "./std/array.js"` |
 | `import Std.Array (first as head)` | `import { first as head } from …` |

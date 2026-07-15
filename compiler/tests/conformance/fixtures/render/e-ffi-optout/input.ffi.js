@@ -1,3 +1,3 @@
-/* flint-ffi: allow-unsafe-top-level */
+/* tes-ffi: allow-unsafe-top-level */
 registerWasm();
 export const run = () => 0;

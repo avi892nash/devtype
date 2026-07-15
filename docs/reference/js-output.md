@@ -1,31 +1,31 @@
 # JavaScript output reference
 
-Construct-by-construct mapping from Flint to emitted JavaScript. These shapes are
+Construct-by-construct mapping from tes to emitted JavaScript. These shapes are
 **normative**: a conforming compiler emits them at every optimization level
 (entries carrying an explicit **Status** note describe spec'd behavior the
 current compiler does not yet implement). The
 guiding rule — *the output is the JavaScript you would have written by hand: no
 framework, no wrappers, no bind chains for the built-in monads.* Readable output
 is a headline feature, so source maps are trivial and stack frames resolve to the
-originating `.flint`.
+originating `.tes`.
 
 - Landing: [`../index.md`](../index.md)
 - Surface syntax: [`./syntax.md`](./syntax.md)
 - Checked-in goldens: [`examples/showcase.out.js`](../../examples/showcase.out.js),
   [`examples/ffi/Geo.out.js`](../../examples/ffi/Geo.out.js)
 
-**There is no `@flint/runtime` package** (the PRIM model). Every runtime behavior
+**There is no `@tes/runtime` package** (the PRIM model). Every runtime behavior
 lives in the std module that owns it and is tree-shaken like user code:
 `Some`/`None`/`Ok`/`Err` are emitted inline, `println` is `Std.Console`,
 `parseInt`/`intToString` are `Std.Number`, and so on. The one irreducible kernel —
-`FlintRaise`/`FlintPanic`/`normalizeRaise` (plus the `JsError` carrier and total
+`TesRaise`/`TesPanic`/`normalizeRaise` (plus the `JsError` carrier and total
 `safeShow` stringifier), which need shared class identity for the try/catch fence
 and the FFI firewall — is the ~30-line companion of a tiny `Std.Prim` module
 (`std/prim.ffi.js`). No scheduler, no VM, no class hierarchy.
 
 ## Bindings
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `let limit: Int = 10` (module scope) | `const limit = 10;` |
 | `let name = user.name` (local) | `const name = user.name;` |
@@ -34,11 +34,11 @@ and the FFI firewall — is the ~30-line companion of a tiny `Std.Prim` module
 Every binding is immutable → every binding is `const`. Types erase entirely.
 `Unit` values erase to `undefined`; a `Unit` return is just `return;`. An
 identifier colliding with a JS reserved word is `$`-suffixed on emit (`class` →
-`class$`); `.fli` interfaces and source names are untouched.
+`class$`); `.tei` interfaces and source names are untouched.
 
 ## Functions
 
-```flint
+```tes
 function area(w: Number, h: Number) -> Number = w * h
 async function fetchUser(id: Int) -> User { ... }
 ```
@@ -49,12 +49,12 @@ async function fetchUser(id) { ... }
 
 Types exist only at compile time — parameters and returns erase completely. An
 expression body becomes a single `return`. `async function` → JS `async
-function`. The `async` marker is a calling-convention bit serialized in `.fli`,
+function`. The `async` marker is a calling-convention bit serialized in `.tei`,
 not erasable sugar (see [async](#async--promise)).
 
 ## Records, tuples, arrays
 
-```flint
+```tes
 type User = { id: Int, name: String }
 let u = User { id: 1, name: "ada" }
 let v = { ..u, name: "grace" }
@@ -74,7 +74,7 @@ arrays. Field access `p.x` is `.field`; tuple access indexes the array.
 
 ## Enums and construction
 
-```flint
+```tes
 enum Shape { Circle(Number), Rect(Number, Number) }
 let c = Circle(2.0)
 ```
@@ -89,7 +89,7 @@ a module-level constant — `const None = { tag: "None" };` — though expressio
 positions may also construct fresh `{ tag: "None" }` objects. Record-payload
 variants carry named fields next to `tag`:
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `Some(x)` / `None` | `{ tag: "Some", _0: x }` / `{ tag: "None" }` |
 | `Ok(x)` / `Err(e)` | `{ tag: "Ok", _0: x }` / `{ tag: "Err", _0: e }` |
@@ -101,7 +101,7 @@ _0 }`, with no boxing or wrappers.
 
 ## match
 
-```flint
+```tes
 match self {
   Circle(r)  => 3.14159 * r * r,
   Rect(w, h) => w * h,
@@ -121,7 +121,7 @@ default arm is emitted for closed enums.
 
 ## if, lambdas, interpolation
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `if c { a } else { b }` (expression) | `(c ? a : b)`, or an IIFE block when multi-statement |
 | `if c { a } else { b }` (statement/tail) | `if (c) { … } else { … }` |
@@ -134,7 +134,7 @@ byte-identical to source.
 
 ## Operators
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `a + b`, `a * b`, … (numeric) | `a + b`, `a * b`, … (`Int / Int` truncates) |
 | `a ++ b` (String) | `a + b` |
@@ -152,7 +152,7 @@ operand as the first argument (`f(x, y)`); `xs |> f |> g` becomes `g(f(xs))`.
 
 ## Traits, impls, dictionaries
 
-```flint
+```tes
 trait Area<T> { function area(self: T) -> Number }
 impl Area<Shape> { function area(self: Shape) -> Number { ... } }
 function totalArea<T: Area>(shapes: Array<T>) -> Number = ...
@@ -178,7 +178,7 @@ optional monomorphizing pass can inline dictionaries away entirely.
 
 `e?` is a tag check + early return — it never allocates or wraps:
 
-```flint
+```tes
 function parseLevel(raw: String) -> Result<Int, String> {
   let n = okOr(parseInt(raw), "not an integer")?
   ...
@@ -195,11 +195,11 @@ function parseLevel(raw) {
 
 In an `async` function the early return resolves the promise with the `Err`;
 inside a `throws E` function (context C9) `e?` on a `Result<T, E>` becomes `throw
-new FlintRaise(_r0._0)`. `e!` unwraps or throws `FlintPanic`:
+new TesRaise(_r0._0)`. `e!` unwraps or throws `TesPanic`:
 
 ```js
 const _r = parse(s);
-if (_r.tag !== "Ok") throw new FlintPanic(_r);
+if (_r.tag !== "Ok") throw new TesPanic(_r);
 const x = _r._0;
 ```
 
@@ -207,7 +207,7 @@ const x = _r._0;
 
 ## throws / try — the exception coloring
 
-```flint
+```tes
 foreign function jsonParse(s: String) -> Json throws JsError
 
 function decodeUser(raw: String) -> Except<User> {
@@ -216,7 +216,7 @@ function decodeUser(raw: String) -> Except<User> {
 }
 ```
 ```js
-import { FlintRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
+import { TesRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
 import { jsonParse as __ffi_jsonParse } from "./Showcase.ffi.js";
 
 // colored foreign binding: glue normalizes raw JS failures
@@ -229,7 +229,7 @@ function decodeUser(raw) {
   const _r1 = (() => {
     try { return { tag: "Ok", _0: jsonParse(raw) }; }
     catch (_r0) {
-      if (!(_r0 instanceof FlintRaise)) throw _r0;
+      if (!(_r0 instanceof TesRaise)) throw _r0;
       const e = _r0.value;
       return { tag: "Err", _0: e };
     }
@@ -240,16 +240,16 @@ function decodeUser(raw) {
 }
 ```
 
-A `throws E` function is a **plain** JS function that throws `FlintRaise(e)`;
+A `throws E` function is a **plain** JS function that throws `TesRaise(e)`;
 same-colored callers call it directly (zero overhead on the happy path — JS
 exception propagation *is* the lowering). `try` is the one catch fence: it
-catches **only** `FlintRaise`, re-throwing `FlintPanic` and foreign junk.
-`Std.Exception.throw(e)` lowers to `throw new FlintRaise(e)`. See
+catches **only** `TesRaise`, re-throwing `TesPanic` and foreign junk.
+`Std.Exception.throw(e)` lowers to `throw new TesRaise(e)`. See
 [typed exceptions](../guide/10-typed-exceptions.md).
 
 ## async / Promise
 
-```flint
+```tes
 async function loadUser(raw: String) -> Except<User> {
   let user = await fetchRemote(raw)?
   Ok(user)
@@ -272,9 +272,9 @@ Promise-typed expression in run position lowers to `await e()`. `Promise<T>` as 
 **value** is cold — a re-runnable `() => Promise` — so a call used first-class is
 eta-wrapped with argument hoisting (`const _a = arg; () => f(_a)`) and referencing
 an async function as a value adapts once (`(a) => () => f(a)`). `await e?` parses
-as `(await e)?`. Flint async functions resolve with `Err`/`None` (via the same
-early `return`); they reject only on `FlintPanic`. `async … throws E` rejects
-with `FlintRaise(E)`, discharged by `try { await e } catch (e: E) { … }`.
+as `(await e)?`. tes async functions resolve with `Err`/`None` (via the same
+early `return`); they reject only on `TesPanic`. `async … throws E` rejects
+with `TesRaise(E)`, discharged by `try { await e } catch (e: E) { … }`.
 Parallelism: `Promise.all` / `Promise.both` → native `Promise.all`. Bridge:
 `Promise.run : Promise<Unit> -> Effect<Unit>` re-throws in-flight panics
 out-of-band. See [async](../guide/12-async.md).
@@ -283,7 +283,7 @@ out-of-band. See [async](../guide/12-async.md).
 
 `Effect<T>` is exactly **one thunk** `() => …`; building it runs nothing.
 
-```flint
+```tes
 function totalAreaViaRef(shapes: Array<Shape>) -> Effect<Number> {
   do {
     let acc <- Ref.new(0.0)
@@ -314,7 +314,7 @@ emit bind chains for these at any level:
 | `Promise` | ONE `async () => { … }` using native `await` (cold Promise) |
 | user monad | dictionary `bind`/`pure` chain — one closure + one dict call per bind (documented cost) |
 
-```flint
+```tes
 do { let a <- first(xs)
        let b <- first(ys)
        pure(a + b) }
@@ -339,7 +339,7 @@ trailing `()`). See [effects](../guide/11-effects.md),
 
 `for x in xs { body }` is pure sugar for `map` — it executes nothing:
 
-```flint
+```tes
 for s in shapes { area(s) }
 ```
 ```js
@@ -355,7 +355,7 @@ sequencing is explicit library code. See
 
 ## Modules
 
-```flint
+```tes
 module Auth.Session
 import Std.String (isEmpty)
 import Domain.UserId (UserId)      // type-only use → no runtime import
@@ -369,7 +369,7 @@ function login(u) { ... }
 export { login };
 ```
 
-One Flint module = one ES module. Only `export` names land in the trailing
+One tes module = one ES module. Only `export` names land in the trailing
 `export { … }`; private declarations are simply not exported — which is why
 tree-shaking is a theorem. Type-only imports are erased **automatically**
 (computed from actual uses, no `import type`). Re-exports lower to TS-shaped ESM;
@@ -378,12 +378,12 @@ See [modules](../guide/15-modules.md), [bundling](./bundling.md).
 
 ## Dynamic import (code splitting)
 
-```flint
+```tes
 let m = await import(App.Editor)?
 m.mount(root, doc)
 ```
 ```js
-const _m0 = await __flintImport(
+const _m0 = await __tesImport(
   () => import("/chunks/App.Editor.7c1d9e2f0a.js"),   // static string literal
   (ns) => ns,                                         // identity view: m.mount === ns.mount
   {}
@@ -406,7 +406,7 @@ companion `M.ffi.js`. An **uncolored** foreign binds directly — the companion
 export *is* the body — and is re-exported by name; a **`throws`-colored** foreign
 is imported raw (`__ffi_` prefix) and gets normalizing glue:
 
-```flint
+```tes
 module App.Geo
 export foreign async function currentPosition(timeoutMs: Int) -> Coords throws JsError
 export foreign function distanceMeters(a: Coords, b: Coords) -> Number
@@ -428,10 +428,10 @@ export { locate, currentPosition, distanceMeters };
 ```
 
 The `async … throws` wrapper turns sync throws, rejections, and non-promise
-returns into one typed `FlintRaise` rejection. A **sync** `Except<T>` foreign
+returns into one typed `TesRaise` rejection. A **sync** `Except<T>` foreign
 wraps with the plain try/catch template; an `Effect<Except<T>>` foreign
 try/catches inside the glue thunk — all funnel through `reifyJsError`
-(`FlintPanic`-transparent, total stringification). An unreferenced non-`export`
+(`TesPanic`-transparent, total stringification). An unreferenced non-`export`
 foreign contributes no import binding (declaration-granularity shaking). This is
 the [`Geo.out.js`](../../examples/ffi/Geo.out.js) golden. See
 [FFI](../guide/16-ffi.md).

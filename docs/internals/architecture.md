@@ -10,8 +10,8 @@ This page summarizes it and points into the rest of the documentation.
 ## The pipeline
 
 ```
-.flint sources ── lex ── parse ── resolve ── check ── emit JS ── bundle ── dist/
-flint.json          │       │        │  .fli     │typed HIR │          │
+.tes sources ── lex ── parse ── resolve ── check ── emit JS ── bundle ── dist/
+tes.json          │       │        │  .tei     │typed HIR │          │
 *.ffi.js ── scan ───┴───────┴────────┴───────────┴──────────┴──────────┘
 ```
 
@@ -25,15 +25,15 @@ instance solver is a hash lookup, not an interpreter.
 
 | Crate | Responsibility |
 | --- | --- |
-| `flint_base` | Spans, the string interner, diagnostics and rendering. |
-| `flint_syntax` | Lexer, parser (and `.fli` reader), printer. |
-| `flint_types` | Types, unification, `.fli` derivation and hashing. |
-| `flint_check` | Module graph, name resolution, type/effect checking, derive. |
-| `flint_codegen` | JavaScript emission. |
-| `flint_ffi` | The `.ffi.js` companion scanner and verifier. |
-| `flint_bundle` | Liveness, chunking, hashing, the manifest, the loader. |
-| `flint_cli` | The `flint` driver (the incremental, parallel build waves). |
-| `flint_playground` | A local web UI over the compiler front end. |
+| `tes_base` | Spans, the string interner, diagnostics and rendering. |
+| `tes_syntax` | Lexer, parser (and `.tei` reader), printer. |
+| `tes_types` | Types, unification, `.tei` derivation and hashing. |
+| `tes_check` | Module graph, name resolution, type/effect checking, derive. |
+| `tes_codegen` | JavaScript emission. |
+| `tes_ffi` | The `.ffi.js` companion scanner and verifier. |
+| `tes_bundle` | Liveness, chunking, hashing, the manifest, the loader. |
+| `tes_cli` | The `tes` driver (the incremental, parallel build waves). |
+| `tes_playground` | A local web UI over the compiler front end. |
 
 ## Stages, in brief
 
@@ -45,14 +45,14 @@ instance solver is a hash lookup, not an interpreter.
   fixity declarations in scope, so parsing never needs precedences that imports
   define. `>>`-splitting handles nested generics. Recovery synchronizes at
   declaration granularity.
-- **Resolve** — files are discovered from `flint.json` alias roots and indexed by
+- **Resolve** — files are discovered from `tes.json` alias roots and indexed by
   their `module` header (blocks are real modules). Two passes: collect names,
   then resolve every reference to a stable `DefId`. Sealed subtrees, interface
   self-containment, and module-init cycles are enforced here. See
   [modules](../guide/15-modules.md).
-- **Interfaces** — a module's `.fli` is a canonical textual print of its exported
+- **Interfaces** — a module's `.tei` is a canonical textual print of its exported
   signatures with bodies erased, hashed with blake3. This is the load-bearing
-  artifact: `check(M)` is a pure function of `M`'s source, its imports' `.fli`
+  artifact: `check(M)` is a pure function of `M`'s source, its imports' `.tei`
   hashes, and its FFI fingerprint, so a body edit rechecks nothing downstream.
   See [interface files](../reference/interfaces.md).
 - **Check** — signatures first (each lowers to a `Ty`; the instance table maps
@@ -61,7 +61,7 @@ instance solver is a hash lookup, not an interpreter.
   are colors threaded from the signature; `?` classifies into one of the spec
   contexts; exhaustiveness is Maranget's usefulness algorithm. `derive` generates
   an ordinary impl as AST and runs it through the same body checker.
-- **Emit** — a directed walk of AST + typed HIR; one Flint module = one ES
+- **Emit** — a directed walk of AST + typed HIR; one tes module = one ES
   module. The lowerings of the four known monads are **normative semantics**, not
   optimizations. Traits become dictionary objects; the pipe and user operators
   vanish. Output is deterministic, readable JS. See

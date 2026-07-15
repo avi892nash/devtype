@@ -2,7 +2,7 @@
 
 The bundling internals: how the chunk graph is computed, how outputs are hashed,
 the `manifest.json` format, the runtime loader protocol, and why tree-shaking is a
-theorem rather than a heuristic. Config *specifics* (the `flint.json splitting`
+theorem rather than a heuristic. Config *specifics* (the `tes.json splitting`
 keys) live in [`./config.md`](./config.md); this page covers the model.
 
 - Landing: [`../index.md`](../index.md)
@@ -10,7 +10,7 @@ keys) live in [`./config.md`](./config.md); this page covers the model.
 - Interfaces & incremental: [`./interfaces.md`](./interfaces.md)
 - Emitted JS shapes: [`./js-output.md`](./js-output.md)
 
-Bundling is **firewalled**: type-checking emits `(M.fli, M.js, M.js.map)` per
+Bundling is **firewalled**: type-checking emits `(M.tei, M.js, M.js.map)` per
 module in parallel; the chunk-graph/tree-shaking/minify phase consumes the
 already-validated `*.js` only, runs on `build --release`, and never sits on the
 type-error feedback path.
@@ -20,7 +20,7 @@ type-error feedback path.
 Inputs: the static module graph *G* (edges from each module's `import` header)
 plus the split points *S* (every `import(P)` site).
 
-- One **entry chunk** per `flint.json entries[]` item.
+- One **entry chunk** per `tes.json entries[]` item.
 - One **async chunk** per `import(P)` split point.
 - For every module, compute `owners(m)` = the set of chunk-roots that reach it
   without crossing another async root:
@@ -39,7 +39,7 @@ else uses owner-sets. A group whose name collides with a `groups` key must agree
 else **`E-CHUNK-CONFLICT`**. **Same-named split points merge** into one chunk (the
 union of their reachable modules — a legitimate manual grouping, not an error).
 
-A **sealed** facade (a `flint.json sealed` path) plus a `splitting.groups` entry
+A **sealed** facade (a `tes.json sealed` path) plus a `splitting.groups` entry
 makes `import(Facade)` an **airtight split unit**: deep imports into the subtree
 are `E-SEALED-IMPORT`, so the compiler can prove no eager edge into the subtree
 exists. A `foreign` companion is **not** a node in the chunk graph — it is fused
@@ -63,7 +63,7 @@ Identical inputs yield **byte-identical** output:
 the *filename* carries the hash, so an id never churns when a hash changes.
 Per-module `(M.js, M.js.map)` are produced before bundling; individual maps merge
 with correct offsets and the manifest's `sources[]` paths, so every stack frame
-resolves to its `ModulePath`/`.flint`. Tree-shaken declarations contribute no
+resolves to its `ModulePath`/`.tes`. Tree-shaken declarations contribute no
 mappings.
 
 ## `manifest.json`
@@ -83,9 +83,9 @@ manifest.json
       deps    : [ ChunkId ],               // preloaded first
       modules : [ ModulePath ],            // topo + lex ordered
       sources : [ String | [String, String] ],
-                                            // per-module .flint path, SAME order (source maps);
+                                            // per-module .tes path, SAME order (source maps);
                                             // a module with an FFI companion contributes
-                                            // [flintPath, companionPath] in its position
+                                            // [tesPath, companionPath] in its position
       hints   : { prefetch: Bool, preload: Bool },
       exports : [ String ] } }             // live exported names after tree-shaking
 ```
@@ -102,13 +102,13 @@ argument.
 
 A single shared runtime helper wraps native `import()` into `Promise<Result<…>>`.
 It is emitted **once per build** in `runtime.js` — a bundler resource (it lives
-under `flint_bundle`), **not** the dissolved `@flint/runtime` package (which no
+under `tes_bundle`), **not** the dissolved `@tes/runtime` package (which no
 longer exists — runtime behaviors live in std module companions, PRIM model).
 `runtime.js` **never throws**: a fetch failure routes into the typed-error channel
 exactly like an `Except` firewall.
 
 ```js
-export async function __flintImport(loader, project, opts) {
+export async function __tesImport(loader, project, opts) {
   try {
     const ns = (opts && opts.timeout)
       ? await __withTimeout(loader(), opts.timeout)
@@ -121,7 +121,7 @@ export async function __flintImport(loader, project, opts) {
 }
 ```
 
-`__flintImport(loader, project, opts)`:
+`__tesImport(loader, project, opts)`:
 
 - **`loader`** — the site's thunk holding a **string-literal** specifier (`() =>
   import("/chunks/App.Editor.7c1d9e2f0a.js")`), so ESM static analysis and the
@@ -139,10 +139,10 @@ manifest/desync that makes a chunk unfetchable is a deploy-bug *invariant
 violation*, surfaced as a host `Fetch(JsError)` (or a panic via `!`), never a
 recoverable `MissingExport` branch — a well-typed `import(P)` cannot have a
 missing export at runtime because the export set is a compile-time fact. The entry
-chunk imports `runtime.js`, calls `__flintInitManifest`, then runs `main()`.
+chunk imports `runtime.js`, calls `__tesInitManifest`, then runs `main()`.
 
 A first-class `() => import(P)` thunk lowers to the same loader call, memoized by
-the chunk cache (`p ||= __flintImport(…)`). Concurrent loads dedup to one fetch —
+the chunk cache (`p ||= __tesImport(…)`). Concurrent loads dedup to one fetch —
 safe because module init is pure.
 
 ## Tree-shaking as a theorem
@@ -154,12 +154,12 @@ invariants make it hold:
 | --- | --- |
 | **A** — declarations-only top level | `Module = "module" … Import* Declaration*`: no top-level statement/expression, so loading a module evaluates nothing observable — it only binds names (this is also why top-level `await` is impossible) |
 | **B** — effects are values | an `Effect<T>` at top level is a thunk; building it runs nothing |
-| **C** — pure initialization | a non-`Effect` module-level `let` initializer is referentially transparent and cannot throw (pure Flint cannot throw) |
+| **C** — pure initialization | a non-`Effect` module-level `let` initializer is referentially transparent and cannot throw (pure tes cannot throw) |
 
 Therefore removing any non-live member, or any module with no live members, cannot
 change observable behavior. Liveness is a static reference walk rooted at the
 entries' `main` (plus a configured public surface for libraries) — no inference,
-no whole-program type pass. Flint shakes at **declaration granularity**: a module
+no whole-program type pass. tes shakes at **declaration granularity**: a module
 exporting `[a, b, c]` where only `b` is live emits only `b`.
 
 **This holds across async chunks** *because* `Module<P>` member access lowers to
@@ -168,13 +168,13 @@ would pin every exported member. `import(Feature.Editor)` then only `m.mount`
 keeps `mount` live and lets `version`/`toolbar` shake.
 
 JS/TS cannot make this guarantee — their module top level is arbitrary executable
-code, forcing the `sideEffects: false` *promise* in package.json. Flint guarantees
+code, forcing the `sideEffects: false` *promise* in package.json. tes guarantees
 by construction what that flag promises.
 
 ### The two governed exceptions
 
 1. **Effectful externals.** npm packages imported by companions may run
-   import-time effects; they are declared in `flint.json externals` with a
+   import-time effects; they are declared in `tes.json externals` with a
    `sideEffects` marker (default: assume effectful) and are never shaken or
    reordered.
 2. **Unsafe-top-level companions.** A `foreign` companion under the explicit

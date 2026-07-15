@@ -2,11 +2,11 @@
 
 `Result` and `?` are the right tool when a failure is *data* you thread through
 a function. But some code is fallible at every step — decoders, parsers,
-validators — and threading `?` through every line is noise. For that, Flint has
+validators — and threading `?` through every line is noise. For that, tes has
 a second mechanism: the `throws E` coloring. It reifies failure once, at the
 boundary, and lets the code in between read as if nothing could go wrong.
 
-```flint
+```tes
 module Sample.Decode
 
 import Std.Exception (throw)
@@ -59,7 +59,7 @@ error — and just as an `async` function's calls only compose inside another
 
 You raise an error with the std function `Std.Exception.throw`:
 
-```flint
+```tes
 export function throw<E, A>(e: E) -> A throws E
 ```
 
@@ -73,7 +73,7 @@ The one construct that catches a raised error is `try { … } catch (e: E) {
 … }`. It is an **expression**, shaped like `if`/`else`: both arms must produce
 the same type, and that type is the type of the whole `try`.
 
-```flint
+```tes
 let cfg = try { Ok(readPort(u)) } catch (e: DecodeError) { Err(e) }
 //            └── try arm: value if no error ──┘  └─ catch arm: value if raised ─┘
 //        both arms : Result<Int, DecodeError>, so cfg : Result<Int, DecodeError>
@@ -98,7 +98,7 @@ Inside a `throws E` function, `?` on a `Result<T, E>` unwraps the `Ok` or
 **raises** the `Err` into the typed channel. This is context C9, and it is what
 lets `Result`-returning helpers drop straight into colored code:
 
-```flint
+```tes
 import Std.Exception (throw)
 import Std.Result (Result)
 
@@ -145,14 +145,14 @@ and be dealt with once at the edge, use `throws`.
 The two are one `try` apart. To turn a colored function into a `Result`, wrap
 its call:
 
-```flint
+```tes
 try { Ok(f()) } catch (e: E) { Err(e) }   // throws E  ->  Result<T, E>
 ```
 
 That is exactly what `tryReadPort` did, and it is the same shape whether `E` is
 your own enum or the built-in `JsError` that FFI failures carry:
 
-```flint
+```tes
 import Std.Except (Except)      // export type Except<T> = Result<T, JsError>
 import Std.Json (Json, parse)   // parse : String -> Json throws JsError
 
@@ -168,19 +168,19 @@ JavaScript boundary. FFI and the `throws JsError` firewall are covered in
 
 A `throws E` function is a **plain JavaScript function that may `throw`** — no
 wrapper object, no `Result` allocation on the happy path. What it throws is a
-single kernel carrier, `FlintRaise`, holding your error value:
+single kernel carrier, `TesRaise`, holding your error value:
 
 ```js
 // function readConfig(u) -> Int throws DecodeError
 function readConfig(u) {
-  const p = readPort(u);   // may throw FlintRaise(DecodeError); just propagates
+  const p = readPort(u);   // may throw TesRaise(DecodeError); just propagates
   return p + 1;
 }
-// throw(e)  lowers to:  throw new FlintRaise(e);
+// throw(e)  lowers to:  throw new TesRaise(e);
 ```
 
 The `try { … } catch (e: E) { … }` block is the one place a catch is emitted,
-and it tests `instanceof FlintRaise` so that panics and foreign junk keep
+and it tests `instanceof TesRaise` so that panics and foreign junk keep
 propagating:
 
 ```js
@@ -189,13 +189,13 @@ let cfg;
 try {
   cfg = { tag: "Ok", _0: readPort(u) };
 } catch (e) {
-  if (!(e instanceof FlintRaise)) throw e;   // panics / foreign throws re-propagate
+  if (!(e instanceof TesRaise)) throw e;   // panics / foreign throws re-propagate
   cfg = { tag: "Err", _0: e.value };
 }
 ```
 
 So unlike JavaScript, where any function can throw anything and `catch (e)`
-catches everything, Flint's `throws E` is in the type, `catch (e: E)` catches
+catches everything, tes's `throws E` is in the type, `catch (e: E)` catches
 exactly that channel, and a panic is never mistaken for a recoverable error.
 
 ---

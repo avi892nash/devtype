@@ -7,7 +7,7 @@ Its type says everything: loading is asynchronous and can fail.
 import(P) : Promise<Result<Module<P>, ImportError>>
 ```
 
-```flint
+```tes
 module App.Main
 
 import App.Dom (Dom)
@@ -28,7 +28,7 @@ there is no `any`, no widening, and a typo like `m.moutn` is a compile error.
 
 `ImportError` is the std enum — import it, do not redeclare it:
 
-```flint
+```tes
 import Std.Import (ImportError)
 // enum ImportError { Fetch(JsError), Timeout }
 ```
@@ -57,7 +57,7 @@ computed specifier is a compile error. For genuinely runtime-chosen modules, use
 typed registry: a map of static `import(P)` thunks where only the *selection* is
 dynamic. Every split point stays static and typed:
 
-```flint
+```tes
 // each entry is a static split point; only the lookup key is runtime data
 let plugins = mapOf([
   ("csv",  () => import(Plugins.Csv)),
@@ -72,10 +72,10 @@ behind `import(App.Editor)`, and then someone deep-imports a leaf from the main
 bundle — the leaf is pinned eagerly and the split silently evaporates. Sealing
 turns that leak into a compile error.
 
-List the facade path in `flint.json`:
+List the facade path in `tes.json`:
 
 ```jsonc
-// flint.json
+// tes.json
 {
   "sealed": ["App.Editor"],
   "splitting": { "strategy": "manual", "groups": { "editor": ["App.Editor"] } }
@@ -85,7 +85,7 @@ List the facade path in `flint.json`:
 The facade re-exports exactly the subtree's public surface; the leaves stay
 importable only from *within* the subtree:
 
-```flint
+```tes
 module App.Editor
 
 // The ONLY surface outside consumers may import — and the single
@@ -99,7 +99,7 @@ Now the boundary is enforced. A deep import from outside — static or dynamic �
 
 ```
 error[E-SEALED-IMPORT]: `App.Editor.Mount` is under the sealed subtree `App.Editor`; import it via the facade `App.Editor`
- --> src/Main.flint:4:1
+ --> src/Main.tes:4:1
   |
 4 | import App.Editor.Mount (mount)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -108,19 +108,19 @@ error[E-SEALED-IMPORT]: `App.Editor.Mount` is under the sealed subtree `App.Edit
 With sealing plus a `splitting.groups` entry, the compiler can prove no eager edge
 into the subtree exists — `import(App.Editor)` is the one sanctioned entrance, so
 the facade is a provably airtight split unit. Splitting *policy* (chunk names,
-prefetch/preload, retry, timeout) lives entirely in `flint.json`; see
+prefetch/preload, retry, timeout) lives entirely in `tes.json`; see
 [config](../reference/config.md) and [bundling](../reference/bundling.md) for the
 manifest and loader.
 
 ## The emitted JavaScript
 
-`import(App.Editor)` lowers to a call into one shared loader, `__flintImport`,
+`import(App.Editor)` lowers to a call into one shared loader, `__tesImport`,
 which wraps native `import()` into the `Promise<Result<…>>` shape:
 
 ```js
 async function openEditor(root, doc) {
-  const _r0 = await __flintImport(
-    () => import("/chunks/editor.951edc12b6.js"),  // STATIC string literal => the chunk cut
+  const _r0 = await __tesImport(
+    () => import("/chunks/editor.7c6c44a85d.js"),  // STATIC string literal => the chunk cut
     (ns) => ns,                                    // identity view: m.mount === ns.mount
     {}
   );
@@ -146,7 +146,7 @@ loader — `import(P)` introduces no new crash channel; `!` remains the only one
   typed as `any` (or, in TypeScript, a widened `typeof import`). `Module<P>` is
   the exact interface — member typos are compile errors.
 - **Failure is in the type.** A JavaScript dynamic import returns a Promise you
-  must remember to `.catch`. Flint's is `Promise<Result<Module<P>, ImportError>>`
+  must remember to `.catch`. tes's is `Promise<Result<Module<P>, ImportError>>`
   — the failure is a value you handle with `?`, `match`, or `do`.
 - **The boundary is enforced.** In JavaScript, "please import the barrel, not the
   leaf" is a convention. Sealing makes it a compile error, so a lazy chunk cannot

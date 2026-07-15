@@ -1,6 +1,6 @@
 {
   "code": "E-FFI-OPTOUT",
-  "message": "the top-level opt-out requires BOTH the first-line pragma AND a flint.json `ffi.allowUnsafeTopLevel` entry",
+  "message": "the top-level opt-out requires BOTH the first-line pragma AND a tes.json `ffi.allowUnsafeTopLevel` entry",
   "source": "input.ffi.js",
   "primary": {
     "start": 0,

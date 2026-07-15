@@ -1,12 +1,12 @@
 # FFI: foreign functions
 
-`foreign` is the only way JavaScript enters Flint. A module `M.flint` may have a
-sibling companion `M.ffi.js` — an ES module you write and own — and the Flint
+`foreign` is the only way JavaScript enters tes. A module `M.tes` may have a
+sibling companion `M.ffi.js` — an ES module you write and own — and the tes
 module declares typed `foreign` members backed by that file's same-named exports.
 
-```flint
+```tes
 module App.Settings
-// App/Settings.flint  <->  App/Settings.ffi.js
+// App/Settings.tes  <->  App/Settings.ffi.js
 
 import Std.Option (okOr)
 import Std.Unknown (Unknown, asInt, asString, field)
@@ -43,7 +43,7 @@ The companion is plain, honest JavaScript:
 // 1:1 by name.
 
 // foreign function parseJson(raw: String) -> Unknown throws JsError
-// Throwing here is fine: the Flint side is throws-colored, so the generated
+// Throwing here is fine: the tes side is throws-colored, so the generated
 // firewall reifies the throw into Err(JsError).
 export const parseJson = (raw) => JSON.parse(raw);
 
@@ -57,14 +57,14 @@ lintable file.
 
 ## The three declaration forms
 
-```flint
+```tes
 export foreign type Timer                                      // opaque type
 export foreign function now() -> Effect<Int>                   // value member
 export foreign let tickMs: Int                                 // value binding
 ```
 
 - **`foreign function`** — an n-ary function whose body *is* the companion's
-  same-named export. No `= "..."` binding — Flint functions are n-ary, so there is
+  same-named export. No `= "..."` binding — tes functions are n-ary, so there is
   no currying and none of the `FnN`/`EffectFnN` adapter zoo.
 - **`foreign let`** — a value backed by a same-named `export`.
 - **`foreign type T<…>`** — an opaque nominal type. The generics list is its
@@ -78,7 +78,7 @@ change.
 
 ## The companion contract, verified
 
-The pairing is pure convention — `A/B/C.flint ↔ A/B/C.ffi.js`, same directory,
+The pairing is pure convention — `A/B/C.tes ↔ A/B/C.ffi.js`, same directory,
 same basename, fixed `.ffi.js` suffix. There is no path syntax and no
 configurable suffix, so the audit glob is the same in every project.
 
@@ -92,7 +92,7 @@ be the declared foreign value names and `X` the companion's exports:
 
 ```
 error[E-FFI-MISSING]: foreign member `schedule` has no implementation in companion file
- --> src/Clock.flint:3:1
+ --> src/Clock.tes:3:1
   |
 3 | export foreign function schedule(ms: Int) -> Effect<Unit>
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ declared here
@@ -153,7 +153,7 @@ turns any raw JS failure into the typed channel, so colored callers propagate it
 and a `try { … } catch (e: JsError) { … }` block discharges it to a `Result`
 (`Except<T>` is the alias `Result<T, JsError>`):
 
-```flint
+```tes
 export foreign async function currentPosition(timeoutMs: Int) -> Coords throws JsError
 
 export async function locate() -> Coords throws JsError {
@@ -186,10 +186,10 @@ program against it and verifies nothing inside the companion. You promise:
   total, side-effect-free, and never mutates its arguments.
 - **Representation** — every value matches the boundary table (an `Int` is a safe
   integer, a record is a plain object with exactly its declared fields, and so
-  on). In particular, **`null`/`undefined` never crosses** where a Flint type is
+  on). In particular, **`null`/`undefined` never crosses** where a tes type is
   expected.
 - **Immutability** — the companion never mutates a value it received from or
-  returned to Flint.
+  returned to tes.
 
 `--dev` builds spot-check representation at each crossing (shallow, O(1)-ish) and
 freeze data arguments, so a lie is loud at the boundary instead of undefined far
@@ -217,7 +217,7 @@ Parsed JSON and message payloads have a shape known only at runtime. Declaring
 undefined behavior in release. The sanctioned crossing is the opaque `Unknown`,
 decoded with `Std.Unknown`:
 
-```flint
+```tes
 import Std.Unknown (Unknown, asInt, asString, field)
 ```
 
@@ -237,7 +237,7 @@ the right type. `DecodeError` is the record `{ message: String }`.
 
 ## The PRIM model — no runtime package
 
-There is no `@flint/runtime` package. A companion builds the simple tagged shapes
+There is no `@tes/runtime` package. A companion builds the simple tagged shapes
 *inline* — `Some(x)` is `{ tag: "Some", _0: x }`, `None` is `{ tag: "None" }`,
 `unit` is `undefined` — exactly as the emitter does. The only thing it imports is
 the irreducible kernel from the shared `Std.Prim` companion (the panic/raise
@@ -258,13 +258,13 @@ export const readFileSync  = (p, enc) => rf(p, enc);
 export const writeFileSync = (p, data) => wf(p, data);
 ```
 
-```flint
+```tes
 module Infra.Fs
 foreign function readFileSync(path: String, enc: String) -> String throws JsError
 foreign function writeFileSync(path: String, data: String) -> Unit throws JsError
 ```
 
-Packages a companion imports are declared in `flint.json externals` with a
+Packages a companion imports are declared in `tes.json externals` with a
 `sideEffects` marker. The companion is ESM only — `require`/`module.exports`,
 `export default`, and `export *` are rejected at check time. An npm default export
 is consumed *inside* the companion (`import pkg from "pkg"`) and re-exported as a
@@ -272,16 +272,16 @@ named shim.
 
 ## In JavaScript terms
 
-`foreign` is PureScript's FFI model, adapted to Flint's n-ary, immutable,
+`foreign` is PureScript's FFI model, adapted to tes's n-ary, immutable,
 `Result`-typed world. Compared to what you already know:
 
 - Like a `.d.ts`, a `foreign` signature is a *typed assertion* about JavaScript —
   but here it is backed by a companion file you own and the compiler verifies the
   export set exists (a missing export is a compile error, not a production
   `undefined is not a function`).
-- Where TypeScript uses `unknown` + a validation library (zod, io-ts), Flint uses
+- Where TypeScript uses `unknown` + a validation library (zod, io-ts), tes uses
   `Unknown` + `Std.Unknown` decoders — the same idea, in the standard library.
-- Where TypeScript relies on a `sideEffects: false` *promise* to shake, Flint
+- Where TypeScript relies on a `sideEffects: false` *promise* to shake, tes
   *lints* the companion's top level so shaking stays provable — even through your
   hand-written JavaScript.
 - Fallibility is not a hidden `throws` — it is in the type (`throws JsError` or

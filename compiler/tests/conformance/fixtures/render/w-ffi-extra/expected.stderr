@@ -5,5 +5,5 @@ warning[W-FFI-EXTRA]: companion export `haversineRadians` is not declared `forei
   |                 ^^^^^^^^^^^^^^^^ exported here but never declared
   |
   = note: an accidentally-exported helper ships in the chunk and defeats member-level shaking
-  = help: un-export it, or add a matching `foreign` declaration to Geo.flint
-  = help: set `ffi.extraExports` to `"error"` in flint.json to make this fail CI
+  = help: un-export it, or add a matching `foreign` declaration to Geo.tes
+  = help: set `ffi.extraExports` to `"error"` in tes.json to make this fail CI

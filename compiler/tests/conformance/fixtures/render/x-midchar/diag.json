@@ -1,7 +1,7 @@
 {
   "code": "E-PARSE",
   "message": "unexpected token",
-  "source": "input.flint",
+  "source": "input.tes",
   "primary": { "start": 29, "end": 30 },
   "labels": [
     { "start": 29, "end": 30, "message": "span starts inside a multibyte char" }

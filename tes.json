@@ -1,0 +1,77 @@
+{
+  "$schema": "https://tes-lang.org/schema/tes.config.v1.json",
+  "version": 1,
+  "target": "esm",
+  "outDir": "examples/app/dist",
+  "publicPath": "/",
+  "entries": {
+    "main": {
+      "module": "App.Main"
+    }
+  },
+  "splitting": {
+    "strategy": "manual",
+    "groups": {
+      "editor": {
+        "modules": [
+          "App.Editor"
+        ],
+        "prefetch": true
+      }
+    },
+    "groupPriority": {
+      "editor": 10
+    },
+    "minChunkSize": 4096,
+    "maxAsyncRequests": 8,
+    "inlineWhenShared": []
+  },
+  "minify": true,
+  "sourceMaps": "external",
+  "sealed": [
+    "App.Editor"
+  ],
+  "externals": [
+    {
+      "spec": "node:fs",
+      "sideEffects": false
+    }
+  ],
+  "ffi": {
+    "devAssertions": true,
+    "extraExports": "warn",
+    "allowUnsafeTopLevel": []
+  },
+  "aliases": {
+    "App": "./examples/app",
+    "Std": "./compiler/std"
+  },
+  "conditions": [
+    "browser",
+    "import",
+    "default"
+  ],
+  "exports": {},
+  "package": {
+    "name": "@acme/app",
+    "subpaths": {
+      "./editor": "App.Editor.Mount"
+    }
+  },
+  "barrelHints": {
+    "eagerCheck": true
+  },
+  "assets": [
+    {
+      "match": "examples/app/**/*.json",
+      "as": "Assets.Config",
+      "type": "App.Config.AppConfig",
+      "mode": "inline"
+    },
+    {
+      "match": "examples/app/**/*.md",
+      "as": "Assets.Docs",
+      "mode": "text"
+    }
+  ]
+}

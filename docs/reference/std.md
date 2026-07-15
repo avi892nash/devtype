@@ -1,8 +1,8 @@
 # Standard library reference
 
 Every standard-library module and its public surface. Signatures are given in
-Flint. Types written `type X<…>` marked *(foreign)* are opaque — backed by a
-companion, with no constructors or field access in Flint.
+tes. Types written `type X<…>` marked *(foreign)* are opaque — backed by a
+companion, with no constructors or field access in tes.
 
 [← back to the docs index](../index.md)
 
@@ -27,7 +27,7 @@ Everything else is imported explicitly, e.g. `import Std.Array (first, fold)`.
 The immutable, homogeneous sequence. Backed by JS arrays; every operation
 returns a fresh value.
 
-```flint
+```tes
 type Array<T>                                                 // (foreign)
 
 function first<T>(xs: Array<T>) -> Option<T>
@@ -43,7 +43,7 @@ impl<A> Semigroup<Array<A>>              // backs `++` on arrays (unconditional)
 
 ## `Std.Console`
 
-```flint
+```tes
 function println(s: String) -> Effect<Unit>
 ```
 
@@ -52,7 +52,7 @@ function println(s: String) -> Effect<Unit>
 The core traits, the operator fixities, and the four compiler-known `Monad`
 instances.
 
-```flint
+```tes
 enum Ordering { Less, Equal, Greater }
 
 trait Eq<T>        { function eq(self: T, other: T) -> Bool }
@@ -94,7 +94,7 @@ so no user module can re-implement them (coherence + the orphan rule seal them).
 
 ## `Std.Effect`
 
-```flint
+```tes
 type Effect<T>                                                // (foreign)
 
 function run<T>(e: Effect<T>) -> T
@@ -104,13 +104,13 @@ function effectBind<A, B>(self: Effect<A>, f: (A) -> Effect<B>) -> Effect<B>
 
 ## `Std.Except`
 
-```flint
+```tes
 type Except<T> = Result<T, JsError>
 ```
 
 ## `Std.Exception`
 
-```flint
+```tes
 function throw<E, A>(e: E) -> A throws E
 ```
 
@@ -119,7 +119,7 @@ Legal only inside a matching `throws E` colored context. See
 
 ## `Std.Function`
 
-```flint
+```tes
 function applyTo<A, B>(x: A, f: (A) -> B) -> B
 infixl 1 applyTo(_, ...) as |>
 ```
@@ -128,7 +128,7 @@ infixl 1 applyTo(_, ...) as |>
 
 ## `Std.Import`
 
-```flint
+```tes
 enum ImportError { Fetch(JsError), Timeout }
 ```
 
@@ -137,7 +137,7 @@ declared here. See [code splitting](../guide/17-code-splitting.md).
 
 ## `Std.Json`
 
-```flint
+```tes
 type Json                                                     // (foreign)
 
 function stringify(j: Json) -> String
@@ -154,7 +154,7 @@ straight-line codecs.
 
 The typed `import.meta` analog (no ambient global).
 
-```flint
+```tes
 enum ModuleEnv { Browser, Node }
 type ModuleMeta = { url: String, env: ModuleEnv }
 let meta: ModuleMeta                                          // (foreign)
@@ -162,7 +162,7 @@ let meta: ModuleMeta                                          // (foreign)
 
 ## `Std.Number`
 
-```flint
+```tes
 function parseInt(s: String) -> Option<Int>      // absence is typed, never NaN
 function intToString(n: Int) -> String
 function numberToString(n: Number) -> String
@@ -170,7 +170,7 @@ function numberToString(n: Number) -> String
 
 ## `Std.Option`
 
-```flint
+```tes
 enum Option<T> { Some(T), None }
 
 function map<A, B>(self: Option<A>, f: (A) -> B) -> Option<B>
@@ -189,9 +189,9 @@ The irreducible runtime kernel. You almost never touch it directly; it exists
 for its companion (the panic/raise channels used by generated `try`/`catch`
 fences and the FFI firewall).
 
-```flint
-type FlintRaise                                               // (foreign)
-type FlintPanic                                               // (foreign)
+```tes
+type TesRaise                                               // (foreign)
+type TesPanic                                               // (foreign)
 function normalizeRaise<A>(e: A) -> A
 ```
 
@@ -199,7 +199,7 @@ function normalizeRaise<A>(e: A) -> A
 
 Cold, native Promises.
 
-```flint
+```tes
 type Promise<T>                                               // (foreign)
 
 function run(m: Promise<Unit>) -> Effect<Unit>       // fire from an Effect context
@@ -214,7 +214,7 @@ function promiseBind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>
 The only source of mutation. Every operation returns an `Effect`, so a `Ref`
 cannot be used from a pure function.
 
-```flint
+```tes
 type Ref<T>                                                   // (foreign)
 
 function new<T>(value: T) -> Effect<Ref<T>>
@@ -225,7 +225,7 @@ function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>
 
 ## `Std.Result`
 
-```flint
+```tes
 enum Result<T, E> { Ok(T), Err(E) }
 
 function map<A, B, E>(self: Result<A, E>, f: (A) -> B) -> Result<B, E>
@@ -240,7 +240,7 @@ impl<A: Eq, E: Eq> Eq<Result<A, E>>
 
 ## `Std.String`
 
-```flint
+```tes
 function isEmpty(s: String) -> Bool
 function length(s: String) -> Int
 function concat(a: String, b: String) -> String
@@ -257,7 +257,7 @@ lowers to native `+`.
 The sanctioned crossing for data of unknown shape (parsed JSON, foreign
 payloads): values arrive opaque and are narrowed by decoders.
 
-```flint
+```tes
 type Unknown                                                  // (foreign)
 type DecodeError = { message: String }
 
@@ -271,4 +271,4 @@ function field(u: Unknown, name: String) -> Unknown
 
 `JsError` is the built-in error carrier used by the `throws JsError` coloring
 and the FFI firewall. Construct one with `JsError("message")`; it is what a JS
-exception becomes when it crosses into Flint. See [FFI](../guide/16-ffi.md).
+exception becomes when it crosses into tes. See [FFI](../guide/16-ffi.md).

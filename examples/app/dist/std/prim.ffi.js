@@ -1,10 +1,10 @@
 // Companion for Std.Prim — the irreducible runtime KERNEL (docs/compile-to-js.md,
 // docs/proposals/js-alignment-revision.md item 12). This is the ONLY runtime
-// infrastructure that has no Flint-level implementation: the panic/raise error
+// infrastructure that has no tes-level implementation: the panic/raise error
 // channels, their reified JS-failure value, and the normalization glue the
 // generated `throws` firewalls call.
 //
-// The `@flint/runtime` package is gone: every OTHER runtime helper lives in the
+// The `@tes/runtime` package is gone: every OTHER runtime helper lives in the
 // std module that owns it (Some/Ok/Err emitted inline, `println` in
 // Std.Console, `parseInt`/`intToString`/`numberToString` in Std.Number, `okOr`
 // in Std.Option, promise/effect combinators in Std.Promise/Std.Effect, …) and
@@ -34,39 +34,39 @@ export class JsError {
 }
 
 /**
- * `FlintPanic` — the `!` channel: an unrecoverable crash. It is NEVER caught
+ * `TesPanic` — the `!` channel: an unrecoverable crash. It is NEVER caught
  * by a `try` fence or a firewall; every generated catch re-throws it first.
  */
-export class FlintPanic extends Error {
+export class TesPanic extends Error {
   constructor(value) {
-    super(typeof value === "string" ? value : "Flint panic");
-    this.name = "FlintPanic";
+    super(typeof value === "string" ? value : "tes panic");
+    this.name = "TesPanic";
     this.value = value;
   }
 }
 
 /**
- * `FlintRaise` — the typed `throws E` channel in flight. Carries the error
+ * `TesRaise` — the typed `throws E` channel in flight. Carries the error
  * value (`JsError` at the FFI boundary); `try` discharges it to `Err(value)`.
  */
-export class FlintRaise extends Error {
+export class TesRaise extends Error {
   constructor(value) {
-    super("Flint raise");
-    this.name = "FlintRaise";
+    super("tes raise");
+    this.name = "TesRaise";
     this.value = value;
   }
 }
 
 /**
- * `FlintTrustError` — a `FlintPanic` subclass raised by `--dev` firewalls when
+ * `TesTrustError` — a `TesPanic` subclass raised by `--dev` firewalls when
  * an infallible binding throws/rejects (a boundary-contract violation, not an
  * `Err`). The shallow boundary validation is M8; the dev firewall wrapper
  * `$ffi` below ships as identity-passthrough until then.
  */
-export class FlintTrustError extends FlintPanic {
+export class TesTrustError extends TesPanic {
   constructor(message, cause) {
     super(message);
-    this.name = "FlintTrustError";
+    this.name = "TesTrustError";
     this.cause = cause;
   }
 }
@@ -74,13 +74,13 @@ export class FlintTrustError extends FlintPanic {
 /**
  * `normalizeRaise(e)` — the shared glue for a `throws JsError` binding. Re-throw
  * a panic or an already-typed raise UNTOUCHED (never re-wrap); otherwise wrap
- * the raw JS failure into the typed channel `FlintRaise(JsError)`. Total
+ * the raw JS failure into the typed channel `TesRaise(JsError)`. Total
  * stringification (`safeShow`) means an evil `toString` cannot throw inside the
  * catch (docs/compile-to-js.md §"Foreign members").
  */
 export function normalizeRaise(e) {
-  if (e instanceof FlintPanic || e instanceof FlintRaise) throw e;
-  throw new FlintRaise(new JsError(safeShow(e)));
+  if (e instanceof TesPanic || e instanceof TesRaise) throw e;
+  throw new TesRaise(new JsError(safeShow(e)));
 }
 
 /**
@@ -88,7 +88,7 @@ export function normalizeRaise(e) {
  * return `Err(JsError)` (the effect run reifies the failure to data).
  */
 export function reifyJsError(e) {
-  if (e instanceof FlintPanic) throw e;
+  if (e instanceof TesPanic) throw e;
   return { tag: "Err", _0: new JsError(safeShow(e)) };
 }
 
@@ -100,14 +100,14 @@ export const toJsError = (e) => (e instanceof JsError ? e : new JsError(safeShow
 
 /** `panic(msg)` — raise the `!` crash channel with a string message. */
 export function panic(msg) {
-  throw new FlintPanic(msg);
+  throw new TesPanic(msg);
 }
 
 // ---------------------------------------------------------------------------
 // Dev-mode FFI firewall (docs/foreign-functions.md §7). The SHALLOW boundary
 // validation is M8 work; these ship as identity-passthrough wrappers so a
 // `--dev` emit resolves its imports and behaves like release. Kept in the
-// kernel companion because `FlintTrustError` extends `FlintPanic` and shares
+// kernel companion because `TesTrustError` extends `TesPanic` and shares
 // its identity. Tree-shaken away in release builds.
 // ---------------------------------------------------------------------------
 
@@ -118,15 +118,15 @@ export const $recordOf = (...fields) => ({ kind: "record", fields });
 
 /**
  * `$ffi(name, fn, retWitness, argWitnesses)` — wrap a NON-Except foreign import
- * so an undeclared throw becomes a `FlintTrustError` (a `FlintPanic` subclass).
+ * so an undeclared throw becomes a `TesTrustError` (a `TesPanic` subclass).
  * M8 adds the shallow argument/return validation the witnesses describe.
  */
 export const $ffi = (name, fn, _ret, _args) => (...xs) => {
   try {
     return fn(...xs);
   } catch (e) {
-    if (e instanceof FlintPanic) throw e;
-    throw new FlintTrustError(
+    if (e instanceof TesPanic) throw e;
+    throw new TesTrustError(
       `foreign binding '${name}' is declared infallible but threw; declare 'throws JsError'`,
       e
     );

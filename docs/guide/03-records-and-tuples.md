@@ -5,13 +5,13 @@
 Records and tuples are how you group values. A record labels its fields; a tuple
 positions them. Both compile to the JavaScript you would have written by hand —
 a record is a plain object, a tuple is a small array — and both are immutable,
-like everything else in Flint.
+like everything else in tes.
 
 ## Record types
 
 A record type lists its fields and their types:
 
-```flint
+```tes
 type User = {
   id: Int,
   name: String,
@@ -29,7 +29,7 @@ structural — more on that below.)
 For a named type, construction uses the type name followed by the fields, with
 the brace opening on the **same line** as the name:
 
-```flint
+```tes
 let u = User { id: 1, name: "Ada", active: true }
 ```
 
@@ -44,7 +44,7 @@ allowed directly in the header of an `if`, `match`, or `for`, because the brace
 there is ambiguous with the block that follows. Parenthesize if you ever need it
 in that position:
 
-```flint
+```tes
 match (Point { x: 1, y: 2 }) { /* … */ }
 ```
 
@@ -53,7 +53,7 @@ match (Point { x: 1, y: 2 }) { /* … */ }
 When a field's value comes from a binding of the same name, write the name once.
 `{ name }` means `{ name: name }`:
 
-```flint
+```tes
 export function register(name: String) -> User {
   let id = nextId()
   User { id, name, active: true }        // id and name are shorthand
@@ -65,7 +65,7 @@ export function register(name: String) -> User {
 An inline record with no type name is **structural** — its type is exactly its
 shape:
 
-```flint
+```tes
 export function midpoint() -> Int {
   let p = { x: 2, y: 8 }        // type: { x: Int, y: Int }
   (p.x + p.y) / 2
@@ -83,7 +83,7 @@ function boundary or you want to attach behavior to it, give it a name.
 
 You read a field with a dot:
 
-```flint
+```tes
 export function greeting(u: User) -> String = `Hi, ${u.name}`
 ```
 
@@ -103,7 +103,7 @@ You never mutate a record; you build a new one from an old one. The functional
 update spread copies a base record and overrides some fields. For a named type,
 lead with the type name and put the spread first:
 
-```flint
+```tes
 export function deactivate(u: User) -> User = User { ..u, active: false }
 ```
 
@@ -138,7 +138,7 @@ So how do you write a function that works over "any record with an `x`"? You
 name the nominal type and program against it, or you pass the field (or a small
 projection function) as an explicit parameter:
 
-```flint
+```tes
 function getX(p: Point) -> Int = p.x
 ```
 
@@ -150,7 +150,7 @@ capability you need as an argument.
 You can hide a record's internals while still exposing the type. Inside an
 exported record, a field is public only if it is individually marked `export`:
 
-```flint
+```tes
 export type Account = {
   export id: AccountId,
   balance: Int,          // hidden outside this module
@@ -168,7 +168,7 @@ A tuple groups a fixed number of values of possibly different types, positioned
 rather than named. Tuples have arity **two or more** and take **no trailing
 comma**:
 
-```flint
+```tes
 export function coords() -> (Int, String) = (1, "one")
 ```
 
@@ -180,7 +180,7 @@ A tuple is compiled to a fixed-length array. You take one apart by destructuring
 it in a `let` (or a pattern — see
 [chapter 4](./04-enums-and-matching.md)):
 
-```flint
+```tes
 export function tag(pair: (Int, String)) -> String {
   let (n, label) = pair
   label ++ intToString(n)
@@ -213,7 +213,7 @@ outlives the expression that made it, use a record instead.
   that `.` never triggers a method call or a getter — it only reads a field. Free
   functions and `|>` replace `obj.method(...)`.
 - **Nominal, not structural (for named types).** Unlike TypeScript's structural
-  `interface`, two Flint record types with the same fields are different types.
+  `interface`, two tes record types with the same fields are different types.
   Anonymous records *are* structural, mirroring an inline TS object type — use
   them for throwaway local shapes and name the type once it matters.
 - **Closed, always.** There is no `{ x: number } & { y: number }` widening and

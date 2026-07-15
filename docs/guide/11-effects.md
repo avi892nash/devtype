@@ -1,12 +1,12 @@
 # Effects
 
 Printing to the console, mutating a cell, firing a network request — these are
-*side effects*. In Flint a side effect is not something a function secretly
+*side effects*. In tes a side effect is not something a function secretly
 *does*; it is a value the function *returns*. That value has type `Effect<T>`,
 and building one runs nothing at all. The effects run in exactly one place: the
 program's `main`.
 
-```flint
+```tes
 module Sample.Hello
 
 import Std.Console (println)
@@ -59,7 +59,7 @@ Making effects first-class values buys three things:
 
 ## The program runs `main : Effect<Unit>`
 
-A Flint program is a single value: `main`, of type `Effect<Unit>`. The runtime
+A tes program is a single value: `main`, of type `Effect<Unit>`. The runtime
 forces it, which performs its effects in order and discards the `Unit` result.
 Everything the program *does* is reachable from that one effect; anything not
 reachable from it is, by construction, never run.
@@ -67,20 +67,20 @@ reachable from it is, by construction, never run.
 You rarely force an effect yourself, but `Std.Effect.run` exists for the cases
 where you must (chiefly FFI):
 
-```flint
+```tes
 export function run<T>(e: Effect<T>) -> T   // Std.Effect — force an effect now
 ```
 
-Inside ordinary Flint you sequence effects with `do` instead, which keeps them
+Inside ordinary tes you sequence effects with `do` instead, which keeps them
 deferred until `main`.
 
 ## `Ref<T>`: mutation, confined to `Effect`
 
-Flint has no `mut` and no reassignment. When you genuinely need a mutable cell,
+tes has no `mut` and no reassignment. When you genuinely need a mutable cell,
 `Std.Ref` provides one — and every one of its operations returns an `Effect`,
 so a mutable cell is simply unreachable from pure code:
 
-```flint
+```tes
 export function new<T>(value: T) -> Effect<Ref<T>>       // create a cell
 export function read<T>(r: Ref<T>) -> Effect<T>          // read it
 export function write<T>(r: Ref<T>, value: T) -> Effect<Unit>    // overwrite it
@@ -90,7 +90,7 @@ export function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>  // update via
 Because each returns `Effect`, a pure `function … -> Int` has no way to call
 them — the type system guarantees mutation can never leak out of `Effect`.
 
-```flint
+```tes
 import Std.Ref (Ref)
 
 export function bump(r: Ref<Int>) -> Effect<Unit> =
@@ -115,7 +115,7 @@ the next:
 - `let x = expr` is an ordinary pure binding (no effect run).
 - The trailing expression is the block's result — itself an `Effect`.
 
-```flint
+```tes
 import Std.Ref (Ref)
 import Std.Console (println)
 
@@ -132,7 +132,7 @@ export function counter(start: Int) -> Effect<Int> {
 `pure(n)` builds an `Effect<Int>` that runs nothing and yields `n`; inside a
 `do` block, `pure` targets the block's monad automatically.
 
-> Do not reach for `for` to iterate effects here. In Flint `for` is a pure
+> Do not reach for `for` to iterate effects here. In tes `for` is a pure
 > comprehension that *collects* — `for x in xs { … }` builds an `Array`, it does
 > not run anything. To run an effect per element you sequence explicit `do`
 > binds (or, once it lands, a library sequencing helper). See
@@ -164,7 +164,7 @@ effects performs no work when imported — which is what makes tree-shaking a
 theorem rather than a hope.
 
 Compared to JavaScript, where calling `console.log(x)` prints immediately and a
-function's effects are invisible in its type, Flint's effects are values you
+function's effects are invisible in its type, tes's effects are values you
 build, pass around, and run in one known place — with their effectfulness
 written into every signature.
 

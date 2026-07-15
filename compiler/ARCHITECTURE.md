@@ -1,4 +1,4 @@
-# The Flint compiler — architecture and algorithms
+# The tes compiler — architecture and algorithms
 
 How the compiler works, stage by stage, and why each algorithm was chosen.
 The design premise, inherited from the language: **every expensive thing a
@@ -6,18 +6,18 @@ compiler normally does was made unnecessary by a language rule**, so each
 stage below is a simple algorithm running on a small, local input.
 
 ```
-.flint sources ── lex ── parse ── resolve ── check ── emit JS ── bundle ── dist/
-flint.json          │       │        │  .fli     │typed HIR │          │
+.tes sources ── lex ── parse ── resolve ── check ── emit JS ── bundle ── dist/
+tes.json          │       │        │  .tei     │typed HIR │          │
 *.ffi.js ── scan ───┴───────┴────────┴───────────┴──────────┴──────────┘
 ```
 
-Crates: `flint_base` (spans, interner, diagnostics), `flint_syntax`
-(lexer/parser/printer), `flint_types` (types, unification, `.fli`),
-`flint_check` (resolution + checking), `flint_codegen` (JS emission),
-`flint_ffi` (companion scanner, M8), `flint_bundle` (M9), `flint_cli` (M10),
-plus `flint_playground` (local web UI) and `runtime/` (the JS runtime).
+Crates: `tes_base` (spans, interner, diagnostics), `tes_syntax`
+(lexer/parser/printer), `tes_types` (types, unification, `.tei`),
+`tes_check` (resolution + checking), `tes_codegen` (JS emission),
+`tes_ffi` (companion scanner, M8), `tes_bundle` (M9), `tes_cli` (M10),
+plus `tes_playground` (local web UI) and `runtime/` (the JS runtime).
 
-## Stage 1 — Lexing (`flint_syntax::lexer`)
+## Stage 1 — Lexing (`tes_syntax::lexer`)
 
 Single pass, byte cursor, never fails hard: every malformed input yields an
 `Error` token + diagnostic and continues.
@@ -32,10 +32,10 @@ Single pass, byte cursor, never fails hard: every malformed input yields an
   Comments win mid-munch (`a+//x` is a comment, so no user operator can
   contain `//` or `/*`).
 
-## Stage 2 — Parsing (`flint_syntax::parser`)
+## Stage 2 — Parsing (`tes_syntax::parser`)
 
 Hand-written recursive descent, at most two tokens of lookahead, following
-dispatch notes written directly in `grammar/flint.ebnf`.
+dispatch notes written directly in `grammar/tes.ebnf`.
 
 - **Arena AST**: nodes live in flat `Vec`s indexed by `ExprId/TypeId/PatId/
   DeclId` — cheap to allocate, cheap to walk, trivially serializable.
@@ -48,12 +48,12 @@ dispatch notes written directly in `grammar/flint.ebnf`.
 - **Error recovery** synchronizes at declaration granularity: one broken
   declaration never cascades. A depth counter (limit 1000) plus a 64 MiB
   worker stack make "never aborts" a tested guarantee, not a hope.
-- The same parser reads `.fli` interface files ("interface mode") — there is
+- The same parser reads `.tei` interface files ("interface mode") — there is
   no second parser to keep in sync.
 
-## Stage 3 — Module graph + name resolution (`flint_check::{graph,resolve}`)
+## Stage 3 — Module graph + name resolution (`tes_check::{graph,resolve}`)
 
-- Files are discovered from `flint.json` alias roots and indexed by their
+- Files are discovered from `tes.json` alias roots and indexed by their
   declared `module` header. `module X { }` blocks are real modules; resolving
   `App.Geo.Types` probes its own file, then ancestor files' blocks — at most
   path-depth probes.
@@ -65,22 +65,22 @@ dispatch notes written directly in `grammar/flint.ebnf`.
   `import(P)` sites), interface self-containment (`E-PRIVATE-LEAK`),
   module-init value cycles (`E-INIT-CYCLE`, exhaustive expression walk).
 
-## Stage 4 — Interfaces: `.fli` files (`flint_types::fli`)
+## Stage 4 — Interfaces: `.tei` files (`tes_types::tei`)
 
 A module's interface is a **canonical textual print of its exported
 signatures** — bodies erased, deterministic ordering, hashed with blake3.
 This is the load-bearing artifact of the whole design:
 
 > `check(M)` is a pure function of `hash(M's source, M's direct imports'
-> .fli hashes, M's FFI fingerprint)`.
+> .tei hashes, M's FFI fingerprint)`.
 
-Editing a function body provably cannot change the `.fli` bytes, so no
+Editing a function body provably cannot change the `.tei` bytes, so no
 dependent module's cache key changes → **zero rechecks**. A signature edit
 ripples exactly one level at a time and stops at the first byte-identical
 interface. Incremental compilation is a content-addressed cache, not a
 dependency-tracking framework (deliberately no salsa).
 
-## Stage 5 — Type checking (`flint_check::{check,body}`)
+## Stage 5 — Type checking (`tes_check::{check,body}`)
 
 Per-declaration, in two layers:
 
@@ -118,9 +118,9 @@ validates the generator, so there is no second trusted code path. Recursive
 and mutually-recursive derives resolve as a coinductive fixpoint with
 row-removal cascade on failure.
 
-## Stage 6 — Code generation (`flint_codegen`, M7)
+## Stage 6 — Code generation (`tes_codegen`, M7)
 
-Emission is a directed walk of AST + typed HIR per module; one Flint module =
+Emission is a directed walk of AST + typed HIR per module; one tes module =
 one ES module. The distinctive rule: **the lowerings of the four known monads
 are normative language semantics**, not optimizations —
 
@@ -129,8 +129,8 @@ are normative language semantics**, not optimizations —
 - Promise → native `async`/`await`,
 - user monads only → `M.bind(m, x => …)` closures.
 
-`throws` functions are plain JS functions throwing a `FlintRaise` wrapper;
-`try` is one inline `try/catch` that catches *only* `FlintRaise` (panics
+`throws` functions are plain JS functions throwing a `TesRaise` wrapper;
+`try` is one inline `try/catch` that catches *only* `TesRaise` (panics
 always propagate). Traits become dictionary objects (`Area_Shape`);
 monomorphic calls are direct, bounded generics thread the dictionary as a
 parameter. Enums are `{ tag, _0 }` objects with singleton nullary variants.
@@ -138,7 +138,7 @@ The pipe and all user operators vanish at compile time (inlined calls).
 Output is deterministic, readable, 2-space-indented JS validated structurally
 and *behaviorally* (run under node) against checked-in goldens.
 
-## Stage 7 — FFI verification (`flint_ffi`, M8 — planned)
+## Stage 7 — FFI verification (`tes_ffi`, M8 — planned)
 
 A small hand-written scanner parses only the top-level *shape* of `.ffi.js`
 companions (never full JS): export names/kinds/arity, a purity lint for the
@@ -147,12 +147,12 @@ content fingerprint that feeds the cache key. Verification is then a set
 comparison against the module's `foreign` declarations (`E-FFI-MISSING`,
 `W-FFI-EXTRA`, …).
 
-## Stage 8 — Bundling (`flint_bundle`, M9 — planned)
+## Stage 8 — Bundling (`tes_bundle`, M9 — planned)
 
 Liveness is a declaration-granularity reference walk from the entries —
 sound because a module's top level only binds names (the tree-shaking
 theorem). Chunks: entry roots + one async root per `import(P)` site;
-ownership by BFS; shared chunks keyed by sorted owner-set; `flint.json`
+ownership by BFS; shared chunks keyed by sorted owner-set; `tes.json`
 groups override. Deterministic output (topo+lex ordering, blake3 filenames,
 manifest). Bundling runs strictly after checking — a bundler bug can never
 appear as a type error.
@@ -163,7 +163,7 @@ appear as a type error.
   parallel (no dependencies exist at this stage).
 - **Wave 2**: modules check in import-DAG order (Kahn's algorithm, atomic
   in-degree counters, rayon work-stealing); each module task = resolve →
-  check → print `.fli` → emit JS. A module needs only its imports'
+  check → print `.tei` → emit JS. A module needs only its imports'
   *interfaces*, never their bodies — the language rule that makes this legal.
 - **Wave 3**: bundle (build only).
 

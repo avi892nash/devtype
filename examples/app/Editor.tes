@@ -1,0 +1,9 @@
+module App.Editor
+
+// The facade for the sealed App.Editor subtree. tes.json seals `App.Editor`,
+// so this module is the ONLY surface the outside world may import — and the
+// single `import(App.Editor)` split point for the async editor chunk. It
+// re-exports exactly the sealed subtree's outside-needed names (the leaves
+// App.Editor.Api / App.Editor.Mount stay importable only from within).
+export { type Doc } from App.Editor.Api
+export { mount, toolbar } from App.Editor.Mount

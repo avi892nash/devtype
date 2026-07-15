@@ -1,4 +1,4 @@
-error[E-FFI-DEFAULT]: companion `export default` is rejected — foreign members are named and a `.fli` needs stable names
+error[E-FFI-DEFAULT]: companion `export default` is rejected — foreign members are named and a `.tei` needs stable names
  --> input.ffi.js:1:1
   |
 1 | export default function parse(s) { return JSON.parse(s); }

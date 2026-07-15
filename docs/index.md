@@ -1,10 +1,10 @@
-# Flint
+# tes
 
-Flint is a statically-typed language that compiles to readable JavaScript.
+tes is a statically-typed language that compiles to readable JavaScript.
 
 It is built around one thesis: you should not have to choose between a sound
 type system, a fast compiler, honest error handling, and JavaScript output you
-can actually read. Flint takes one proven idea from each of four languages and
+can actually read. tes takes one proven idea from each of four languages and
 keeps them all at once:
 
 - **PureScript-grade soundness** — no `null`, no `undefined`, no truthiness, no
@@ -17,14 +17,14 @@ keeps them all at once:
 - **Rust-grade error handling** — `Result` and `?` for failure-as-data, typed
   `throws` exceptions for pipelines that should interrupt, pattern matching with
   exhaustiveness checking, and coherent traits.
-- **Readable output** — the JavaScript Flint emits is the JavaScript you would
+- **Readable output** — the JavaScript tes emits is the JavaScript you would
   have written by hand: plain functions, tagged objects, native `async`/`await`,
   no runtime framework, no wrapper zoo, and no bind chains for the monads that
   matter.
 
 ## A taste
 
-```flint
+```tes
 module Store
 
 import Std.Array (first, fold)
@@ -88,11 +88,11 @@ That module compiles to plain ESM — tagged objects for the enum, a direct
 - **Reference** — the precise, look-it-up material:
   - [Syntax](reference/syntax.md) — keywords, operators, precedence, literals
   - [Standard library](reference/std.md) — every module and export
-  - [`flint.json` config](reference/config.md)
+  - [`tes.json` config](reference/config.md)
   - [CLI](reference/cli.md) — commands, flags, exit codes
   - [Diagnostics](reference/errors.md) — every error and warning code
-  - [JS output](reference/js-output.md) — Flint → JavaScript, construct by construct
-  - [Interface files (`.fli`)](reference/interfaces.md) — incremental compilation
+  - [JS output](reference/js-output.md) — tes → JavaScript, construct by construct
+  - [Interface files (`.tei`)](reference/interfaces.md) — incremental compilation
   - [Bundling](reference/bundling.md) — chunks, hashing, the manifest, the loader
 - **Internals** — [compiler architecture](internals/architecture.md).
 - **Design history** — [`DECISIONS.md`](DECISIONS.md) records what was decided
@@ -101,7 +101,7 @@ That module compiles to plain ESM — tagged objects for the enum, a direct
 
 ## The standing invariants
 
-Every part of Flint preserves these, and every design decision was checked
+Every part of tes preserves these, and every design decision was checked
 against them:
 
 - Per-declaration checking with mandatory boundary signatures — no
@@ -113,4 +113,4 @@ against them:
   channel.
 - Effects are values (`Effect<T>`), run explicitly.
 - Tree-shaking is a theorem: a module's top level only binds names.
-- `.fli` interface files give always-on incremental checking.
+- `.tei` interface files give always-on incremental checking.

@@ -1,8 +1,8 @@
-// Generated from module Showcase by flint_codegen (M7).
+// Generated from module Showcase by tes_codegen (M7).
 import { println } from "./std/console.js";
 import { intToString, numberToString, parseInt } from "./std/number.js";
 import { okOr } from "./std/option.js";
-import { FlintRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
+import { TesRaise, JsError, normalizeRaise } from "./std/prim.ffi.js";
 import { jsonParse as __ffi_jsonParse, fetchRemote as __ffi_fetchRemote } from "./Showcase.ffi.js";
 import { first, fold } from "./std/array.js";
 import { Ref } from "./std/ref.js";
@@ -63,7 +63,7 @@ function decodeUser(raw) {
   try {
     return { tag: "Ok", _0: jsonParse(raw) };
   } catch (_r0) {
-    if (!(_r0 instanceof FlintRaise)) throw _r0;
+    if (!(_r0 instanceof TesRaise)) throw _r0;
     const e = _r0.value;
     return { tag: "Err", _0: e };
   }

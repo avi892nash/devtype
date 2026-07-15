@@ -7,6 +7,6 @@ compiler/tests/conformance/fixtures/** -text
 # Expected-output snapshots are byte-exact everywhere; keep them verbatim.
 *.stderr -text
 
-# Flint sources and interface files are always LF, repo-wide.
-*.flint text eol=lf
-*.fli text eol=lf
+# Tes sources and interface files are always LF, repo-wide.
+*.tes text eol=lf
+*.tei text eol=lf

@@ -1,4 +1,4 @@
 compiler/target/
 node_modules/
-.flint/
-.flint-cache/
+.tes/
+.tes-cache/

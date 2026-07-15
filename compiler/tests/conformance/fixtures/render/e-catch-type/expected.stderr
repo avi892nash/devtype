@@ -1,5 +1,5 @@
 error[E-CATCH-TYPE]: this call throws `DecodeError`, but the enclosing `catch` binds `ParseError`; the error types must match exactly (no widening)
- --> examples/app/Fail.flint:7:5
+ --> examples/app/Fail.tes:7:5
   |
 7 |     decode()
   |     ^^^^^^^^

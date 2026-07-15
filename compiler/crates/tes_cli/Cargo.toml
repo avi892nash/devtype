@@ -1,0 +1,26 @@
+[package]
+name = "tes_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tes"
+path = "src/main.rs"
+
+[lib]
+name = "tes_cli"
+path = "src/lib.rs"
+
+[dependencies]
+tes_base = { workspace = true }
+tes_syntax = { workspace = true }
+tes_types = { workspace = true }
+tes_check = { workspace = true }
+tes_ffi = { workspace = true }
+tes_codegen = { workspace = true }
+tes_bundle = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

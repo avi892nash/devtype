@@ -1,0 +1,627 @@
+(* ================================================================= *)
+(* tes Language Grammar  (v0.1)                                    *)
+(* A sound, statically-typed language that compiles to JavaScript.   *)
+(*                                                                   *)
+(* Design goals encoded by this grammar:                             *)
+(*   - Signatures are MANDATORY at declaration boundaries.           *)
+(*     Bodies infer locally (bidirectional). This is what keeps      *)
+(*     type-checking per-declaration => parallel + incremental,      *)
+(*     i.e. TypeScript-class compile speed without whole-program     *)
+(*     Hindley-Milner unification.                                   *)
+(*   - No structural subtyping syntax (the main TS slowness source). *)
+(*   - No type-level computation (conditional/mapped types). Cut on  *)
+(*     purpose for speed and simplicity.                             *)
+(*                                                                   *)
+(* Notation (EBNF):                                                  *)
+(*   X?   optional      X*  zero+      X+  one+                       *)
+(*   |    alternation   ( ) grouping   "x" terminal                  *)
+(* `Newline+` denotes one or more line terminators; tes is         *)
+(* newline-significant at statement/declaration level (no semicolons)*)
+(* ================================================================= *)
+
+
+(* ----------------------------- Module ---------------------------- *)
+(* SEALED SUBTREES are a COMPILER-LEVEL feature, not syntax: listing a *)
+(* facade path in tes.json `sealed` makes every module strictly      *)
+(* under it importable only from within the subtree — outside          *)
+(* consumers reach it exclusively through the facade's surface.        *)
+(* Applies to static imports AND the import(P) expression              *)
+(* (E-SEALED-IMPORT), so `import(Facade)` is an airtight code-split    *)
+(* boundary. The seal bit is derived from config and recorded in the   *)
+(* facade's .tei. See docs/modules-and-bundling.md §a.                 *)
+Module        = "module" ModulePath Newline+ Import* Declaration* ;
+ModulePath    = Upper ( "." Upper )* ;
+
+(* ONE import form (PureScript-style). Type-only erasure is AUTOMATIC: *)
+(* when a module's imported members are used only in type positions,   *)
+(* the emitter drops the runtime edge. Per-item `as` renames;           *)
+(* `with { ... }` = typed asset import.                                 *)
+Import        = "import" ModulePath ImportTail? ImportAttrs? Newline+ ;
+ImportTail    = "as" Upper
+              | "(" ImportItem ( "," ImportItem )* ")" ;
+ImportItem    = ( Ident | Upper ) ( "as" ( Ident | Upper ) )? ;
+ImportAttrs   = "with" "{" AttrItem ( "," AttrItem )* "}" ;   (* `with` contextual *)
+AttrItem      = ( Ident | "type" ) ":" StringLit ;  (* type: "json" | "text" | "url" | "bytes";
+                                             the reserved word `type` is legal as a key *)
+
+
+(* -------------------------- Declarations ------------------------- *)
+(* TS-style visibility: `export` before a declaration adds it to the     *)
+(* module's public interface (module-private by default => provable      *)
+(* tree-shaking + fast incremental checking). `export impl` is rejected  *)
+(* in the CHECKER (impl visibility is derived from its trait/head type). *)
+(* DISPATCH — `export` begins either form; the NEXT token decides:       *)
+(*   `{` or `*`            => ExportDecl (re-export, TS syntax)          *)
+(*   a declaration leader  => Visibility-modified DeclBody               *)
+(* LL(2), one token of lookahead after `export`. `let` needs no          *)
+(* disambiguation: at DECLARATION position it can only begin LetDecl;    *)
+(* inside a Block it can only begin LetStmt/DoStmt.                    *)
+Declaration   = ExportDecl | Visibility? DeclBody ;
+Visibility    = "export" ;   (* export function / export type / export module ... *)
+DeclBody      = TypeAlias
+              | RecordDecl
+              | EnumDecl
+              | TraitDecl
+              | ImplDecl
+              | FnDecl
+              | LetDecl
+              | ForeignDecl         (* companion-file FFI (PureScript model)   *)
+              | DeriveDecl          (* compiler-generated instance (Rust-style) *)
+              | FixityDecl          (* operator alias for a named function     *)
+              | ModuleBlock ;       (* nested module (multiple modules/file)   *)
+
+(* ------------- Derived instances (Rust derive model) ------------- *)
+(* `derive impl Trait<Type>` (PureScript's `derive instance`) asks    *)
+(* the COMPILER to generate the impl                                  *)
+(* mechanically from the type's structure — Rust's #[derive]/serde    *)
+(* model. The traversal over field/variant NAMES happens in the       *)
+(* compiler at derive time: no Symbol kind, no type-level row lists,  *)
+(* no runtime reflection — the type-level-computation ban holds.      *)
+(* Checker rules:                                                     *)
+(*   - must appear in the module DEFINING Type (generation needs the  *)
+(*     full structure, including private fields) — E-DERIVE-ORPHAN;   *)
+(*   - Trait must be derivable; the curated set is Eq Ord Show Hash   *)
+(*     Encode Decode — E-DERIVE-UNSUPPORTED (no user derive plugins); *)
+(*   - for a generic Type, bounds are auto-added per type parameter   *)
+(*     (derive impl Encode<Pair> => impl<A: Encode, B: Encode> …);         *)
+(*   - a field/variant payload lacking the needed instance is         *)
+(*     E-DERIVE-FIELD, naming the field and the missing instance;     *)
+(*   - visibility is DERIVED like any impl (`export derive` is the    *)
+(*     same compile error as `export impl`); coherence rules apply    *)
+(*     unchanged (a derive IS an impl — duplicates are E-COHERENCE-   *)
+(*     DUP).                                                          *)
+DeriveDecl    = "derive" "impl" Upper "<" Upper ">" Newline+ ;
+
+(* ------------- Operator aliases (PureScript fixity model) -------- *)
+(* An operator is an ALIAS for a named binary function — a library     *)
+(* concern, never a new grammar production. `|>`, `==`, `++`, `<` etc. *)
+(* are all defined in std this way, not in this grammar.               *)
+(*                                                                     *)
+(* TWO FORMS (revision 2026-07-08 — hole-marker fixity):               *)
+(*   Plain alias:  export infix 4 eq as ==                             *)
+(*     `a == b` rewrites to `eq(a, b)` — binary application.           *)
+(*   Hole-marker:  export infixl 1 applyTo(_, ...) as |>               *)
+(*     The `(_, ...)` states WHERE the left operand lands: when the    *)
+(*     RIGHT operand is a call `f(x, y)`, the left operand is spliced  *)
+(*     as its first argument — `a |> f(x, y)` rewrites to `f(a, x, y)`;*)
+(*     when the right operand is NOT a call, the splice is unary —     *)
+(*     `a |> f` rewrites to `f(a)` directly. The named target function *)
+(*     (applyTo) is the operator's nominal declaration (signature,     *)
+(*     .tei, docs); NO call to it is ever emitted for a hole-marker    *)
+(*     operator. This is GENERAL library machinery: any operator may   *)
+(*     use it; the compiler has NO special case for any DefId.         *)
+(*                                                                     *)
+(*   RESERVED OPERATOR GLYPHS: `== != < <= > >= ++` may be declared    *)
+(*     ONLY by the standard library — a user FixityDecl aliasing one   *)
+(*     of them is E-OP-RESERVED (their lowering is keyed to the std    *)
+(*     traits; per-module redefinition of equality would fork          *)
+(*     semantics). Any other glyph, including `|>`, is freely          *)
+(*     declarable. Duplicate fixity declarations for one glyph in a    *)
+(*     module are an error.                                            *)
+(* Precedence 0..9 orders user operators AMONG THEMSELVES at the       *)
+(* OpExpr level. Aliased functions must be binary; operators resolve   *)
+(* through ordinary imports/exports.                                   *)
+FixityDecl    = ( "infixl" | "infixr" | "infix" ) IntLit FixityTarget "as" OpSym Newline+ ;
+FixityTarget  = Ident HoleMarker? ;
+HoleMarker    = "(" "_" "," "..." ")" ;   (* left operand -> first argument *)
+(* IntLit must be 0..9 — enforced at PARSE time. Same-precedence      *)
+(* mixing of conflicting associativities is E-OP-ASSOC even when the  *)
+(* offending operators become adjacent only AFTER tighter operators   *)
+(* reduce (PureScript semantics).                                     *)
+
+(* --------------- Module blocks: multiple modules per file -------- *)
+(* A block named `Types` inside file module `App.Geo` is the REAL     *)
+(* module `App.Geo.Types`: it emits its own .tei and its own JS       *)
+(* module, so chunking, tree-shaking, Module<P>, and import(P) need   *)
+(* zero special cases. Resolution for module X probes X's own file    *)
+(* first, then the blocks of the nearest ancestor file (<= path-depth *)
+(* probes). Blocks may nest; paths concatenate.                       *)
+(*                                                                    *)
+(* SCOPE — lexical, TS-namespace-style: a block sees EVERYTHING       *)
+(* declared in its enclosing module (even private members — one file, *)
+(* one trust zone); the enclosing module reaches a block's `export`      *)
+(* members by qualified access (`Types.Waypoint`, `Internal.norm`).   *)
+(* Imports appear ONLY at file top; blocks see them lexically.        *)
+(*                                                                    *)
+(* VISIBILITY — a plain block is FILE-PRIVATE (not importable from    *)
+(* any other file); `export module B { }` is importable like any module  *)
+(* (still subject to a sealed-subtree config entry). An exported      *)
+(* signature in an exported block may not mention a file-private type *)
+(* (E-PRIVATE-LEAK).                                                  *)
+(*                                                                    *)
+(* UNITS — parse/check unit = the FILE (editing it rechecks its       *)
+(* co-located modules — one file, cheap); interface unit = the        *)
+(* MODULE (each block has its own .tei; cross-file incrementality is  *)
+(* untouched). `foreign` members are PRIMARY-module-only — the        *)
+(* .ffi.js companion is per-file (E-FFI-NESTED). A block name that    *)
+(* collides with a child FILE of the same path is E-MOD-DUP.          *)
+ModuleBlock   = "module" Upper "{" Declaration* "}" Newline+ ;
+
+TypeAlias     = "type" Upper Generics? "=" Type Newline+ ;
+RecordDecl    = "type" Upper Generics? "=" RecordType Newline+ ;
+
+EnumDecl      = "enum" Upper Generics? "{" Variant ( "," Variant )* ","? "}" Newline+ ;
+(* An exported enum/record whose variants/fields are NOT individually     *)
+(* exported is ABSTRACT (opaque) outside the module — smart-constructor   *)
+(* encapsulation, uniform across enums and records.                       *)
+Variant       = "export"? Upper VariantPayload? ;
+VariantPayload= "(" Type ( "," Type )* ")"
+              | RecordType ;
+
+(* ONE binding form everywhere: the same `let` as local code — every  *)
+(* binding in tes is immutable. At module scope the type annotation *)
+(* is MANDATORY (a declaration boundary, printed into the .tei) and   *)
+(* the left side is a single Ident (interface entries need stable     *)
+(* names — no patterns here; destructure locally).                    *)
+LetDecl       = "let" Ident ":" Type "=" Expr Newline+ ;
+
+(* Every function REQUIRES param types and a return type.            *)
+(* `throws E` is a FUNCTION-LEVEL exception effect (typed exceptions  *)
+(* v5, 2026-07-08). Three rules:                                      *)
+(*   MARKING — `throws E` is part of the function's type; one error   *)
+(*   type per function (combine cases in one enum).                   *)
+(*   PROPAGATION — calling a throwable function makes the caller      *)
+(*   throwable; there is NO call-site syntax. Calling a `throws E`    *)
+(*   function from a function not marked `throws E` is E-THROWS-CTX   *)
+(*   (E must match exactly after alias expansion — no widening) —     *)
+(*   UNLESS the call sits inside a `try` block:                       *)
+(*   HANDLING — only via the TryCatchExpr block construct (see        *)
+(*   Expressions), shaped like if/else. There is NO `try expr`        *)
+(*   expression and NO automatic Result bridge — converting an        *)
+(*   exception to a value is ordinary code inside the catch.          *)
+(* Raising is the std function                                        *)
+(*   Std.Exception.throw : <E, A>(e: E) -> A throws E  — no keyword.  *)
+(* Like `async`, the throws bit is a calling-convention fact          *)
+(* serialized in the .tei. `async … throws E` = a Promise that may    *)
+(* REJECT with E; `await`ing it inside a matching-colored function    *)
+(* re-raises; handle with `try { await e } catch (…) { … }`.          *)
+(* Exceptions are deliberately NOT a monad: no Exception<T> value,    *)
+(* no bind, no do-notation — errors-as-values is Result<T, E>.        *)
+FnDecl        = "async"? "function" Ident Generics? "(" Params? ")" "->" Type Throws? FnBody ;
+Throws        = "throws" Type ;
+FnBody        = Block
+              | "=" Expr Newline+ ;
+Params        = Param ( "," Param )* ;
+Param         = Ident ":" Type ;               (* parameters are immutable *)
+
+Generics      = "<" GenericParam ( "," GenericParam )* ">" ;
+GenericParam  = Upper ( ":" TraitBound )? ;
+TraitBound    = Upper ( "+" Upper )* ;
+
+
+(* ------------------ Traits / Impls (type classes) ---------------- *)
+(* Rust-style surface, PureScript-style coherence:                   *)
+(* instances are global + canonical + non-overlapping, so resolution *)
+(* is a direct lookup with no backtracking search.                   *)
+(* HKT-lite: trait heads may take CONSTRUCTOR parameters — M<_>       *)
+(* declares M :: Type -> Type; M<_,_> :: (Type, Type) -> Type. Kinds  *)
+(* are DECLARED syntactically, never inferred. CtorHoles exists ONLY  *)
+(* in TraitGenericParam — function/type/enum/impl Generics are UNCHANGED,   *)
+(* so `function f<M<_>>(...)` is a SYNTAX error: the grammar itself         *)
+(* confines constructor kinds to trait heads.                         *)
+TraitDecl     = "trait" Upper TraitGenerics? "{" TraitItem* "}" Newline+ ;
+TraitGenerics = "<" TraitGenericParam ( "," TraitGenericParam )* ">" ;
+TraitGenericParam
+              = Upper CtorHoles? ( ":" TraitBound )? ;
+CtorHoles     = "<" "_" ( "," "_" )* ">" ;
+
+TraitItem     = "function" MethodName Generics? "(" Params? ")" "->" Type Throws?
+                ( Block | "=" Expr )? Newline+ ;   (* optional default *)
+(* Reserved `pure` is additionally legal as a METHOD name, in         *)
+(* TraitItem/ImplFn DECLARATION positions ONLY — so Std.Control.Monad *)
+(* can name its injection `pure`, matching the do-block terminator.       *)
+(* Postfix `"." Ident` is UNCHANGED: `m.pure(x)` does not parse; the  *)
+(* PureExpr elaboration is the only call surface.                     *)
+MethodName    = Ident | "pure" ;
+
+(* HKT-lite impl heads: a nominal head ctor with `_` holes —          *)
+(* impl Monad<Option<_>>, impl<E> Monad<Result<_, E>>. Every existing *)
+(* first-order impl parses unchanged. ImplTarget TIGHTENS the target  *)
+(* to a nominal head: tuple/record/function-type targets fail at PARSE           *)
+(* (E-COHERENCE-HEAD) — they were never valid coherence keys. A `_`   *)
+(* nested inside a Type cannot parse (`_` is not a Type): E-KIND-NEST.*)
+ImplDecl      = "impl" Generics? Upper "<" ImplTarget ">" "{" ImplFn* "}" Newline+ ;
+ImplTarget    = Upper ImplArgs? ;     (* nominal head ctor = coherence key *)
+ImplArgs      = "<" ImplArg ( "," ImplArg )* ">" ;
+ImplArg       = "_" | Type ;          (* `_` = hole; legal ONLY at this level *)
+ImplFn        = "async"? "function" MethodName Generics?
+                "(" Params? ")" "->" Type Throws? FnBody ;
+
+
+(* ------------------- Export / re-export (barrel) ----------------- *)
+(* TS syntax: `export { mount, toolbar } from App.Editor.Mount`,     *)
+(* `export { type Doc } from …` (inline type-only modifier, as in    *)
+(* TS 5), `export * from …`, and `export { localName }` for locals.  *)
+ExportDecl    = "export" ExportSpec Newline+ ;
+ExportSpec    = "{" ExportItem ( "," ExportItem )* "}" ExportFrom?
+              | "*" ExportFrom ;                       (* re-export all *)
+ExportFrom    = "from" ModulePath ;                    (* `from` contextual *)
+ExportItem    = ( Ident | Upper ) ( "as" ( Ident | Upper ) )?
+              | "type" Upper ( "as" Upper )? ;          (* opaque: type, no ctors *)
+
+
+(* --------------- Foreign: the FFI (PureScript model) ------------- *)
+(* Tes's ONLY interop mechanism. A module MAY have a hand-written   *)
+(* sibling COMPANION file:                                            *)
+(*     <dir>/C.tes  <->  <dir>/C.ffi.js                             *)
+(* (pure convention; no path syntax; the suffix is FIXED so the audit *)
+(* surface stays one canonical glob). `foreign` members are           *)
+(* implemented by the companion's SAME-NAMED ESM exports — the body   *)
+(* IS the companion export (no `=` binding, no FnBody). npm/JS code   *)
+(* is consumed the same way: the companion imports the package and    *)
+(* exports typed shims. The compiler statically verifies the export   *)
+(* set (E-FFI-MISSING / W-FFI-EXTRA) and lints the companion top      *)
+(* level (E-FFI-TOPLEVEL), so the tree-shaking theorem extends over   *)
+(* hand-written glue.                                                 *)
+(*                                                                    *)
+(* FALLIBILITY is the `throws` coloring, exactly as for native        *)
+(* functions:                                                         *)
+(*   function f(...) -> T throws JsError          — may throw         *)
+(*   async function f(...) -> T throws JsError    — may reject        *)
+(*   function f(...) -> Effect<Except<T>>         — fails when RUN    *)
+(* (Except<T> = Result<T, JsError>, a std alias.)                     *)
+(* The generated glue NORMALIZES raw JS failures into the typed       *)
+(* channel (TesRaise carrying a JsError); user code handles with a  *)
+(* `try { … } catch (e: JsError) { … }` block or propagates by        *)
+(* carrying the `throws JsError` color. TesPanic always             *)
+(* re-propagates. See docs/foreign-functions.md.                      *)
+ForeignDecl   = "foreign" ( ForeignFn | ForeignLet | ForeignType ) ;
+ForeignFn     = "async"? "function" Ident Generics?
+                "(" Params? ")" "->" Type Throws? Newline+ ;
+ForeignLet    = "let" Ident ":" Type Newline+ ;
+ForeignType   = "type" Upper Generics? Newline+ ;   (* opaque; Generics = arity;
+                                                       every param is kind Type *)
+(* Ambiguity: `foreign` is reserved and declaration-leading => one-   *)
+(* token dispatch. ForeignFn/ForeignLet are Newline-terminated        *)
+(* signatures (no body), so no conflict with FnDecl/LetDecl/TypeAlias.*)
+(* Checker-side restrictions (not encoded in the grammar):            *)
+(* - Generics must be UNBOUNDED (E-FFI-BOUND): a trait bound would    *)
+(*   leak the dictionary ABI into hand-written JS. A TraitBound is    *)
+(*   parsed here, then rejected with the named diagnostic.            *)
+(* - Row-tail record types are rejected anywhere in a foreign         *)
+(*   signature (E-FFI-ROW): a row variable has no stable JS shape.    *)
+(* - A custom error type in the Except slot of a foreign              *)
+(*   return is rejected at the declaration — the firewall only        *)
+(*   produces JsError; convert in tes with `.mapErr(f)`.            *)
+
+
+(* ----------------------------- Types ----------------------------- *)
+Type          = FnType ;
+(* `() -> T`: pure nullary function types (0-ary declarations already  *)
+(* exist; first-class values need the TYPE). LL(2): `(` `)`            *)
+(* begins no other Type — TypeAtom's "(" Type ")" and TupleType both  *)
+(* require a Type after `(`.                                          *)
+FnType        = "(" ")" "->" FnType Throws?
+              | AppType ( "->" FnType Throws? )? ;
+(* `throws` binds to the nearest arrow; parenthesize for other        *)
+(* groupings: `(A) -> ((B) -> C throws E)`.                           *)
+(* Dotted = module-qualified: a nested block (`Types.Waypoint`) or a  *)
+(* namespace import (`Arr.Slice`). In type position `.` can only mean *)
+(* qualification — no ambiguity.                                      *)
+AppType       = Upper ( "." Upper )* TypeArgs?
+              | TypeAtom ;
+TypeArgs      = "<" Type ( "," Type )* ">" ;
+TypeAtom      = "(" Type ")"
+              | RecordType
+              | TupleType
+              | Upper            (* nominal type / constructor *)
+              | Ident ;          (* lowercase => type variable  *)
+
+(* OPEN RECORDS: REJECTED (ruling 2026-07-08). Record types are always *)
+(* CLOSED — no `..` / `| r` row tail in the surface language. The      *)
+(* existing coding patterns (nominal types, explicit narrowing         *)
+(* functions) cover the use cases; the design record lives in          *)
+(* docs/proposals/open-records.md. Row machinery inside the unifier    *)
+(* remains an implementation detail, never user-visible.               *)
+RecordType    = "{" ( RecordFieldT ( "," RecordFieldT )* ","? )? "}" ;
+RecordFieldT  = "export"? Ident ":" Type ;   (* per-field `export` => abstract record *)
+TupleType     = "(" Type "," Type ( "," Type )* ")" ;
+(* TRAILING COMMAS: permitted in every braced/bracketed comma list    *)
+(* (enum variants, record types/exprs/patterns, arrays, call args,    *)
+(* params, import/export items, match arms) but NOT in tuples —       *)
+(* tuple expr/type/pattern require arity >= 2 and no trailing comma   *)
+(* (`(a,)` is a parse error, not a 1-tuple).                          *)
+
+
+(* ------------------------ Statements / Block --------------------- *)
+(* Tes is IMMUTABLE: there is no `mut`, no reassignment, and no      *)
+(* `while` (a pure fragment cannot make a mutable condition progress). *)
+(* Accumulation is done with fold/map/filter or recursion. Genuine     *)
+(* mutation exists ONLY as the std `Ref<T>` type, whose operations all  *)
+(* return `Effect` — so pure functions stay pure (PureScript model).   *)
+Block         = "{" Statement* Expr? "}" ;   (* trailing Expr = block value *)
+Statement     = LetStmt
+              | ReturnStmt
+              | ExprStmt ;
+
+LetStmt       = "let" Pattern ( ":" Type )? "=" Expr Newline+ ;   (* immutable binding *)
+ReturnStmt    = "return" Expr? Newline+ ;
+ExprStmt      = Expr Newline+ ;
+
+
+(* --------------------------- Expressions ------------------------- *)
+(* Precedence, lowest to highest, encoded by the nesting below.      *)
+(* LINE CONTINUATION RULE: an expression continues onto a new line   *)
+(* ONLY when the new line begins with a USER OpSym (pipeline style:  *)
+(*   xs                                                               *)
+(*     |> filter(p)                                                   *)
+(*     |> fold(z, f)                                                  *)
+(* ). A built-in operator or operand at the start of a line NEVER     *)
+(* continues the previous expression — `-g(y)` on a new line is a new *)
+(* statement, never a subtraction. (A line ENDING mid-production,     *)
+(* e.g. with a trailing `+` or an open delimiter, continues           *)
+(* naturally.) Postfix `?` `!` `(` `.` `[` likewise never attach      *)
+(* across a newline.                                                  *)
+Expr          = OrExpr ;
+(* REVISION 2026-07-08: `==` `!=` `<` `<=` `>` `>=` `++` are NO LONGER *)
+(* grammar operators. They are ordinary library operators defined in   *)
+(* std via FixityDecl (Eq/Ord/Semigroup traits, derive-backed) and     *)
+(* parse at the OpExpr level like any user operator. Arithmetic        *)
+(* `+ - * / %` stays built-in (numeric-only, 1:1 with JS).             *)
+(*                                                                     *)
+(* PRECEDENCE SLOT RULING: the user-operator level sits BETWEEN        *)
+(* `and`/`or` and arithmetic — `and`/`or` bind LOOSER than every user  *)
+(* operator; `+ - * / %` bind TIGHTER. So `a + 1 == b * 2` is          *)
+(* `(a + 1) == (b * 2)` and `a == b and c == d` is                     *)
+(* `(a == b) and (c == d)` — exactly the old built-in behavior, now    *)
+(* derived from the level placement instead of dedicated productions.  *)
+OrExpr        = AndExpr  ( "or"  AndExpr )* ;
+AndExpr       = OpExpr   ( "and" OpExpr )* ;
+(* USER OPERATORS parse FLAT and are re-associated afterwards by the  *)
+(* fixities in scope (PureScript model) — resolution is per-module    *)
+(* and per-declaration, so checking stays local. An unknown OpSym is  *)
+(* E-OP-UNKNOWN; conflicting same-precedence mixing is E-OP-ASSOC.    *)
+OpExpr        = AddExpr ( OpSym AddExpr )* ;         (* x |> f |> g  *)
+AddExpr       = MulExpr  ( ( "+" | "-" ) MulExpr )* ; (* numeric only *)
+MulExpr       = UnaryExpr ( ( "*" | "/" | "%" ) UnaryExpr )* ;
+UnaryExpr     = ( "-" | "not" )? PostfixExpr ;
+(* At most ONE prefix operator per operand: `- -x` / `not not x` are  *)
+(* parse errors — parenthesize: `-(-x)`, `not (not x)`.               *)
+PostfixExpr   = PrimaryExpr Postfix* ;
+Postfix       = "?"                  (* propagate Result/Option — typing contexts
+                                        C1-C8, docs/monads-and-effects.md §6 *)
+              | "!"                  (* unwrap-or-panic (explicit, greppable)  *)
+              | "(" Args? ")"        (* call *)
+              | "." Ident            (* record FIELD access ONLY (UFCS removed
+                                        2026-07-08); a field holding a function
+                                        is called via the ordinary `(` postfix.
+                                        Std usage = free functions + `|>`.     *)
+              | "[" Expr "]" ;       (* index *)
+Args          = Expr ( "," Expr )* ;
+
+PrimaryExpr   = Literal
+              | Ident
+              | Upper ( "." Upper )* TypeArgs? RecordExpr?
+                (* variant / ctor / record construction; the dotted    *)
+                (* prefix qualifies through blocks / namespace imports *)
+                (* (`Editor.Doc { id }`). `.Ident` (lowercase) remains *)
+                (* an ordinary Postfix (`Types.normalize(c)`).         *)
+              | "(" Expr ")"
+              | TupleExpr
+              | RecordExpr
+              | ArrayExpr
+              | IfExpr
+              | MatchExpr
+              | ForExpr
+              | DoExpr
+              | PureExpr
+              | TryCatchExpr
+              | AwaitExpr
+              | LambdaExpr
+              | DynImportExpr ;      (* code-split point *)
+(* There is NO bare block expression: `{` in expression position       *)
+(* always opens a RecordExpr (so `{ x }` is unambiguously record       *)
+(* shorthand). Blocks exist only as fn/lambda/if/match arms/do bodies; *)
+(* sequencing is `do { }`.                                             *)
+(* `Upper <` in expression position ALWAYS commits to TypeArgs; to     *)
+(* compare against a bare constructor, parenthesize: `(Max) < count`   *)
+(* (the parser's diagnostic says so).                                  *)
+(* Record construction `User { id, name, email: None }`: the          *)
+(* RecordExpr must open on the SAME line as the Upper, and the        *)
+(* construction form is NOT permitted in the header expression of     *)
+(* `if`/`match`/`for … in` (where a following `{` opens the Block or  *)
+(* match arms) — parenthesize to construct there. Exactly Rust's rule.*)
+
+IfExpr        = "if" Expr Block ( "else" ( IfExpr | Block ) )? ;
+MatchExpr     = "match" Expr "{" MatchArm+ "}" ;
+MatchArm      = Pattern ( "if" Expr )? "=>" ( Expr | Block ) ","? ;
+
+(* `for` is a PURE COMPREHENSION (revision 2026-07-09, replacing the   *)
+(* old effect-only for-statement): for body `Block : B`, the whole     *)
+(* expression is `Array<B>` — sugar for `map(Expr, (Pattern) => Block)`.*)
+(* It executes NOTHING: iterating over effects merely collects them —  *)
+(* `for x in xs { println(x) } : Array<Effect<Unit>>` — and sequencing *)
+(* is explicit, ordinary library code (`|> sequenceAll : Effect<Unit>`,*)
+(* PureScript's sequence_; or use `forEach` directly for the fused     *)
+(* form). Legal anywhere an expression is; no do-block special case.   *)
+(* Emitted JS mirrors the source: `xs.map((x) => …)`. The header       *)
+(* expression follows the same no-record-construction rule as          *)
+(* if/match (a following `{` opens the Block).                         *)
+ForExpr       = "for" Pattern "in" Expr Block ;
+
+(* General monadic do-notation over any Monad instance. `<-` is bind, *)
+(* the trailing Expr is the result (`pure(...)` or a value of the     *)
+(* monad). For the compiler-known monads (Option, Result, Effect,     *)
+(* Promise — matched by NOMINAL identity, not name) the               *)
+(* direct-style flat lowering is NORMATIVE spec behavior — recognition*)
+(* is an O(1) head-constructor check; see docs/monads-and-effects.md  *)
+(* §1, §3.                                                            *)
+DoExpr      = "do" "{" DoStmt* Expr "}" ;
+DoStmt      = "let" Pattern "<-" Expr Newline+     (* monadic bind  *)
+              | "let" Pattern "=" Expr Newline+      (* pure let      *)
+              | Expr Newline+ ;
+(* (The former do-spine ForStmt special case is gone — `for` is a     *)
+(* pure expression now and appears in a do block like any Expr.)      *)
+
+PureExpr      = "pure" "(" Expr ")" ;   (* the enclosing do block's Monad
+                                           `pure` (or the expected type's
+                                           instance outside a do block);
+                                           E-PURE-AMBIG if undeterminable *)
+
+(* `try`/`catch` is THE handling construct for typed exceptions        *)
+(* (v5, 2026-07-08) — a block-expression shaped like if/else. The try  *)
+(* block is the ONLY place a non-throwing function may call throwable  *)
+(* code; the catch binds the typed error. Both blocks must produce the *)
+(* SAME type (like if/else); the catch type must equal the error type  *)
+(* of the throwable calls inside the try block (alias expansion        *)
+(* applies, no widening). The catch fence catches ONLY the typed       *)
+(* channel (TesRaise); TesPanic and foreign junk re-propagate.     *)
+(* A try block containing no throwable call is E-TRY-PURE.             *)
+(* There is NO `try expr` expression form and NO automatic Result      *)
+(* bridge — `try { Ok(load(s)) } catch (e: E) { Err(e) }` is how you   *)
+(* reify an exception as a value, in ordinary code.                    *)
+TryCatchExpr  = "try" Block "catch" "(" Ident ":" Type ")" Block ;
+
+(* `await` binds tighter than `?`/`!`: AwaitPostfix excludes them, so *)
+(* `await fetchJson(u)?` parses structurally as                       *)
+(* `(await fetchJson(u))?` — await first, then propagate. The trailing*)
+(* `?`/`!` is picked up by the enclosing PostfixExpr. Still LL(1).    *)
+AwaitExpr     = "await" AwaitOperand ;
+AwaitOperand  = PrimaryExpr AwaitPostfix* ;
+AwaitPostfix  = "(" Args? ")" | "." Ident | "[" Expr "]" ;
+
+(* JS ARROW SYNTAX (revision 2026-07-08): `(acc, s) => acc + area(s)`. *)
+(* Parens are REQUIRED around the parameter list in v1 (no bare        *)
+(* `x => e`) — keeps the grammar LL(2); may relax later.               *)
+(* PARSER NOTE (cover grammar, exactly TS): `(` in expression position *)
+(* parses as parenthesized-expr / tuple / unit, then REINTERPRETS as a *)
+(* parameter list when `=>` follows the closing paren. `() => e` is a  *)
+(* nullary lambda (never UnitLit-then-error). Match arms keep their    *)
+(* own `=>` — a MatchArm parses a Pattern, not an expression, so the   *)
+(* two uses never meet.                                                *)
+LambdaExpr    = "(" LambdaParams? ")" "=>" ( Expr | Block ) ;
+LambdaParams  = LambdaParam ( "," LambdaParam )* ;
+LambdaParam   = ( Ident | "_" ) ( ":" Type )? ;
+(* Lambda param types are inferred bidirectionally from the expected  *)
+(* function type — lambdas are expressions, so "signatures mandatory  *)
+(* at DECLARATION boundaries" is untouched. function Params are UNCHANGED.  *)
+
+(* --------------- Dynamic import & code splitting ----------------- *)
+(* TS syntax: `import(P)` in expression position — each site is a     *)
+(* code-split point, typed Promise<Result<Module<P>, ImportError>>.   *)
+(* Disambiguation from the top-level `import` STATEMENT: the statement*)
+(* only appears in the file header region and is never followed by    *)
+(* `(`. The ModulePath must be a STATIC literal, so the emitted JS    *)
+(* `import("<literal>")` stays a string literal. Chunk naming,        *)
+(* prefetch/preload, and retry/timeout policy are tes.json          *)
+(* `splitting` config, not syntax.                                    *)
+DynImportExpr = "import" "(" ModulePath ")" ;
+
+(* Functional update: AT MOST ONE spread, in LEADING position only    *)
+(* (matches every example: `{ ..base, x: 1 }`). A second spread or a  *)
+(* non-leading spread is a parse error.                               *)
+RecordExpr    = "{" ( RecordSpread ( "," RecordAssign )* ","?
+                    | RecordAssign ( "," RecordAssign )* ","? )? "}" ;
+RecordAssign  = Ident ":" Expr | Ident ;         (* { x } shorthand for { x: x } *)
+RecordSpread  = ".." Expr ;                       (* { ..base, x: 1 } functional update *)
+TupleExpr     = "(" Expr "," Expr ( "," Expr )* ")" ;
+ArrayExpr     = "[" ( Expr ( "," Expr )* )? "]" ;
+
+
+(* ----------------------------- Patterns -------------------------- *)
+Pattern       = "_"
+              | Literal
+              | Ident                 (* binds a name *)
+              | Upper PatPayload?     (* enum variant *)
+              | RecordPat
+              | ArrayPat
+              | TuplePat ;
+PatPayload    = "(" Pattern ( "," Pattern )* ")" ;
+RecordPat     = "{" ( FieldPat ( "," FieldPat )* ( "," ".." )? | ".." )? "}" ;
+FieldPat      = Ident ( ":" Pattern )? ;
+ArrayPat      = "[" ( Pattern ( "," Pattern )* ( "," ".." )? | ".." )? "]" ;
+TuplePat      = "(" Pattern "," Pattern ( "," Pattern )* ")" ;
+
+
+(* ----------------------------- Lexical --------------------------- *)
+Literal       = IntLit | NumberLit | StringLit | TemplateLit | CharLit
+              | BoolLit | UnitLit ;
+IntLit        = Digit+ ;                                    (* Int: safe integer *)
+NumberLit     = Digit+ "." Digit+ ( ( "e" | "E" ) ( "+" | "-" )? Digit+ )? ; (* Number: f64 *)
+(* JS TEMPLATE STRINGS (revision 2026-07-08): interpolation lives ONLY *)
+(* in backtick templates — exactly JS, and the emitted JS is           *)
+(* byte-identical to the source template. Plain `"…"` strings have NO  *)
+(* interpolation; a literal `${` in them needs no escape.              *)
+StringLit     = '"' StringChar* '"' ;
+TemplateLit   = "`" ( TemplateChar | Interp )* "`" ;
+Interp        = "${" Expr "}" ;                            (* `hi ${name}` *)
+CharLit       = "'" Char "'" ;
+(* StringChar/Char: any source char except the closing quote or       *)
+(* backslash. TemplateChar: any char except backtick, backslash, or   *)
+(* an unescaped `${`. Escapes (shared):                               *)
+(*   \n \r \t \0 \\ \" \' \` \$ \u{H+}   (1-6 hex digits, must be a   *)
+(* valid Unicode scalar). `\$` suppresses interpolation in templates  *)
+(* only; the old `\$` escape in plain strings is retired.             *)
+BoolLit       = "true" | "false" ;
+UnitLit       = "(" ")" ;
+
+(* A lone "_" is the WILDCARD token (Pattern / LambdaParam / ImplArg), *)
+(* never an Ident; underscore-led names (`_tmp`) are ordinary Idents  *)
+(* (conventionally "deliberately unused").                            *)
+Ident         = ( LowerLetter | "_" ) ( Letter | Digit | "_" )+
+              | LowerLetter ;
+Upper         = UpperLetter ( Letter | Digit | "_" )* ;
+
+(* Operator symbols (for FixityDecl / OpExpr): maximal munch over     *)
+(* OpChar; an OpSym may NOT equal any reserved/structural token       *)
+(*   = -> <- => . .. ... | ? ! + - * / %                              *)
+(* (those are lexed as their own tokens and stay grammar-level).      *)
+(* OPERATOR-ELIGIBLE STRUCTURAL TOKENS (revision 2026-07-08):         *)
+(*   == != < <= > >= ++                                               *)
+(* are still lexed as their own tokens (`<`/`>` remain the TypeArgs / *)
+(* Generics delimiters; Gt-splitting is unchanged) but at OpExpr      *)
+(* position and in FixityDecl they behave as ordinary user operators, *)
+(* resolved through the fixities in scope — std defines all seven     *)
+(* (Eq / Ord / Semigroup). The `Upper <` rule below is unchanged:     *)
+(* in expression position `Upper <` always commits to TypeArgs;       *)
+(* parenthesize to compare against a bare constructor.                *)
+(* COMMENTS WIN inside a munch: `//` and `/*` begin a comment even    *)
+(* mid-run, so the munch stops before them (`a+//x` = `a`, `+`,       *)
+(* comment). Consequently no user operator may contain `//` or `/*`.  *)
+(* GT-SPLITTING (nested generics, Rust model): `>>` munches to one    *)
+(* OpSym token, but wherever the parser expects `>` to CLOSE          *)
+(* TypeArgs / Generics / CtorHoles / ImplArgs, it splits a leading-   *)
+(* `>` token (`>>`, `>>=`, `>=`, ...) — consuming one `>` and         *)
+(* re-lexing the remainder in place. `Effect<Option<Coords>>` is thus *)
+(* well-formed; in EXPRESSION position `>>` stays a user operator.    *)
+OpSym         = OpChar+ ;
+OpChar        = "!" | "#" | "$" | "%" | "&" | "*" | "+" | "-" | "."
+              | "/" | "<" | "=" | ">" | "?" | "@" | "^" | "|" | "~" ;
+
+Comment       = LineComment | BlockComment ;
+LineComment   = "//" { any-char-except-newline } ;
+BlockComment  = "/*" { any-char } "*/" ;                   (* nestable *)
+
+(* Reserved keywords (33):                                           *)
+(*   module import as type enum trait impl function foreign          *)
+(*   async throws try catch let return for in if else match do await *)
+(*   derive and or not true false pure                               *)
+(*   export infixl infixr infix                                      *)
+(* (Tes is immutable: mutation is the std `Ref<T>`, which lives in  *)
+(*  `Effect`. The backend `$`-suffixes any identifier that collides   *)
+(*  with a JS reserved word, e.g. `class` -> `class$`.)               *)
+(* Contextual keywords (reserved only inside their own form):        *)
+(*   from with                                                       *)
+(* `module` needs no new disambiguation: the file header is the      *)
+(* first token of the file; at DECLARATION position `module` can     *)
+(* only begin a ModuleBlock (one-token dispatch, LL(1)).             *)

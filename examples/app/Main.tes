@@ -1,0 +1,24 @@
+module App.Main
+
+import App.Ui (renderHome)
+import App.Editor (Doc)                // Doc comes through the sealed facade, not
+                                       // the App.Editor.Api leaf (which is sealed-in)
+import Std.Import (ImportError)        // ImportError is the std enum, not redeclared
+
+// Open the editor on demand: a code-split point, TS syntax. Fallible
+// by type. Chunk naming + prefetch live in tes.json `splitting`.
+export async function openEditor(root: Dom, doc: Doc) -> Result<Unit, ImportError> {
+  let m = await import(App.Editor)?         // m : Module<App.Editor> (the facade)
+  m.mount(root, doc)                        // ns.mount; toolbar stays shakeable
+  Ok(())
+}
+
+export async function showToolbar(root: Dom) -> Result<Unit, ImportError> {
+  let m = await import(App.Editor)?         // same site-dedup'd chunk, cached
+  m.toolbar(root)
+  Ok(())
+}
+
+export function main() -> Effect<Unit> {
+  renderHome()
+}

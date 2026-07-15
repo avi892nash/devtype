@@ -161,106 +161,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flint_base"
-version = "0.0.0"
-dependencies = [
- "insta",
- "rayon",
- "serde",
-]
-
-[[package]]
-name = "flint_bundle"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "flate2",
- "flint_base",
- "flint_check",
- "flint_codegen",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "flint_check"
-version = "0.0.0"
-dependencies = [
- "flint_base",
- "flint_ffi",
- "flint_syntax",
- "flint_types",
- "insta",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "flint_cli"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "flint_base",
- "flint_bundle",
- "flint_check",
- "flint_codegen",
- "flint_ffi",
- "flint_syntax",
- "flint_types",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "flint_codegen"
-version = "0.0.0"
-dependencies = [
- "flint_base",
- "flint_check",
- "flint_syntax",
- "flint_types",
-]
-
-[[package]]
-name = "flint_ffi"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "flint_base",
-]
-
-[[package]]
-name = "flint_playground"
-version = "0.0.0"
-dependencies = [
- "flint_base",
- "flint_check",
- "flint_codegen",
- "flint_syntax",
- "serde_json",
-]
-
-[[package]]
-name = "flint_syntax"
-version = "0.0.0"
-dependencies = [
- "flint_base",
- "insta",
- "unicode-ident",
-]
-
-[[package]]
-name = "flint_types"
-version = "0.0.0"
-dependencies = [
- "blake3",
- "flint_base",
- "flint_syntax",
- "insta",
-]
-
-[[package]]
 name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -463,6 +363,106 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys",
+]
+
+[[package]]
+name = "tes_base"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "rayon",
+ "serde",
+]
+
+[[package]]
+name = "tes_bundle"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tes_base",
+ "tes_check",
+ "tes_codegen",
+]
+
+[[package]]
+name = "tes_check"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "serde",
+ "serde_json",
+ "tes_base",
+ "tes_ffi",
+ "tes_syntax",
+ "tes_types",
+]
+
+[[package]]
+name = "tes_cli"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tes_base",
+ "tes_bundle",
+ "tes_check",
+ "tes_codegen",
+ "tes_ffi",
+ "tes_syntax",
+ "tes_types",
+]
+
+[[package]]
+name = "tes_codegen"
+version = "0.0.0"
+dependencies = [
+ "tes_base",
+ "tes_check",
+ "tes_syntax",
+ "tes_types",
+]
+
+[[package]]
+name = "tes_ffi"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "tes_base",
+]
+
+[[package]]
+name = "tes_playground"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tes_base",
+ "tes_check",
+ "tes_codegen",
+ "tes_syntax",
+]
+
+[[package]]
+name = "tes_syntax"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "tes_base",
+ "unicode-ident",
+]
+
+[[package]]
+name = "tes_types"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "insta",
+ "tes_base",
+ "tes_syntax",
 ]
 
 [[package]]

@@ -1,0 +1,11 @@
+[package]
+name = "tes_codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tes_base = { workspace = true }
+tes_syntax = { workspace = true }
+tes_types = { workspace = true }
+tes_check = { workspace = true }

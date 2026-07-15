@@ -1,12 +1,12 @@
 # Async
 
-An `async function` in Flint is a JavaScript async function. It compiles to
+An `async function` in tes is a JavaScript async function. It compiles to
 one, `await` is native `await`, and there is no runtime interpreter in between.
-What Flint adds is types: an async function's type is `(…) -> Promise<T>`, a
+What tes adds is types: an async function's type is `(…) -> Promise<T>`, a
 `Promise` is a first-class *cold* value, and rejection — when you want it — is a
 typed channel, not an untyped footgun.
 
-```flint
+```tes
 module Sample.Fetch
 
 import Std.Result (Result)
@@ -27,9 +27,9 @@ export async function total(a: Int, b: Int) -> Result<Int, HttpError> {
 
 ## `async function` = a JavaScript async function
 
-Write `async` before `function` and the body may `await`. The Flint type of
+Write `async` before `function` and the body may `await`. The tes type of
 
-```flint
+```tes
 async function fetchScore(id: Int) -> Result<Int, HttpError>
 ```
 
@@ -43,7 +43,7 @@ A `Promise<T>` value is **cold**: a re-runnable *description* of an
 asynchronous computation, not a computation already in flight. Binding one and
 awaiting it twice runs it twice:
 
-```flint
+```tes
 let m = fetchScore(7)     // m : Promise<Result<Int, HttpError>> — nothing has run
 let a = await m           // runs it
 let b = await m           // runs it again
@@ -60,7 +60,7 @@ a call directly — the coldness costs nothing; see *In JavaScript terms*.
 `await` is a postfix-tight operation: it binds **tighter** than `?` and `!`.
 So `await e?` parses as `(await e)?` — await first, *then* propagate:
 
-```flint
+```tes
 let x = await fetchScore(a)?
 //      └─(await fetchScore(a))─┘?     run the promise, then ? on the Result
 ```
@@ -68,7 +68,7 @@ let x = await fetchScore(a)?
 You almost never need parentheses; the precedence already does what you mean.
 This is context C3 of the `?` rule: inside an `async function … -> Result<U,
 E>`, a `Result`-typed `await e?` propagates the `Err` by resolving the async
-function with it (an async Flint function resolves with `Err` — it does not
+function with it (an async tes function resolves with `Err` — it does not
 reject).
 
 ## async + throws = a typed rejection channel
@@ -77,7 +77,7 @@ Where a plain `async function` *resolves* with its `Result`, an `async …
 throws E` function may **reject** — with a typed channel, the same `throws E`
 coloring as synchronous code ([`./10-typed-exceptions.md`](./10-typed-exceptions.md)):
 
-```flint
+```tes
 import Std.Except (Except)
 import Std.Exception (throw)
 
@@ -95,7 +95,7 @@ throws JsError` function propagates the rejection directly. To discharge it,
 combine `try`/`catch` with `await` — `try { await … } catch (e: E) { … }` —
 inside an `async` function:
 
-```flint
+```tes
 export async function tryLoad(id: Int) -> Except<String> =
   try { Ok(await loadName(id)) } catch (e: JsError) { Err(e) }
 ```
@@ -110,12 +110,12 @@ A `do` block and a sequence of `await`s run *sequentially* — each waits for th
 one before. To run promises concurrently, describe them first, then combine
 with `Std.Promise`:
 
-```flint
+```tes
 export function all<T>(xs: Array<Promise<T>>) -> Promise<Array<T>>
 export function both<A, B>(a: Promise<A>, b: Promise<B>) -> Promise<(A, B)>
 ```
 
-```flint
+```tes
 import Std.Promise (both)
 
 async function double(n: Int) -> Int = n + n
@@ -137,7 +137,7 @@ concurrency — the answer to the sequential-fetch trap that a straight line of
 are event handlers. `Std.Promise.run` bridges the two — it turns a
 `Promise<Unit>` into an `Effect<Unit>` you can sequence at `main`:
 
-```flint
+```tes
 export function run(m: Promise<Unit>) -> Effect<Unit>   // Std.Promise
 ```
 
@@ -147,7 +147,7 @@ silently dropped on the fire-and-forget path.
 
 ## In JavaScript terms
 
-Flint async is native async:
+tes async is native async:
 
 ```js
 // async function total(a, b) -> Result<Int, HttpError>
@@ -173,11 +173,11 @@ const pending = () => fetchScore(7);   // let pending = fetchScore(7)  (stored, 
 const _r = await pending();            // await pending  →  await e()
 ```
 
-An `async … throws E` function is a Promise that rejects with `FlintRaise(e)`,
-and `try { await … } catch (e: E) { … }` is the same `instanceof FlintRaise`
+An `async … throws E` function is a Promise that rejects with `TesRaise(e)`,
+and `try { await … } catch (e: E) { … }` is the same `instanceof TesRaise`
 fence as the synchronous case, now around an `await`. Compared to JavaScript —
 where any Promise can reject with anything and an unhandled rejection is a
-silent footgun — a Flint async function resolves with `Err`, rejects only
+silent footgun — a tes async function resolves with `Err`, rejects only
 through the typed `throws` channel (or a `!` panic in flight), and the type
 system makes you discharge that channel before the value is usable.
 

@@ -1,7 +1,0 @@
-module Std.Exception
-
-// Raising is an ordinary std function (docs/monads-and-effects §3.4): legal
-// only inside a matching `throws E` colored context. Foreign because it maps to
-// a runtime `throw new FlintRaise(e)`.
-
-export foreign function throw<E, A>(e: E) -> A throws E

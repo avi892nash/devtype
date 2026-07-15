@@ -1,7 +1,7 @@
 {
   "code": "E-FFI-BOUND",
   "message": "foreign generic `T` may not carry the trait bound `Eq`",
-  "source": "input.flint",
+  "source": "input.tes",
   "primary": {
     "start": 48,
     "end": 53

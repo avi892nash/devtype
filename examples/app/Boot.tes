@@ -1,0 +1,13 @@
+module App.Boot
+
+// Typed asset import: the kind is visible AT THE CALL SITE via `with`.
+// `config : AppConfig` comes from tes.json assets[] (validated + inlined as a frozen literal).
+import App.Config (AppConfig)
+import Assets.Config (config) with { type: "json" }
+
+// import.meta analog: typed, no ambient `import.meta`.
+import Std.Meta (meta)
+
+export function baseUrl() -> String = meta.url
+
+export function configuredTitle() -> String = config.title

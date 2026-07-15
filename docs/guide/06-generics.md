@@ -1,12 +1,12 @@
 # Generics
 
 A generic function or type is parameterized over one or more types you leave
-open until the call site. Flint's generics are deliberately plain: type
+open until the call site. tes's generics are deliberately plain: type
 parameters, optional trait bounds, and nothing that requires whole-program
 inference to check. Every function still carries a complete signature, so each
 declaration is checked on its own.
 
-```flint
+```tes
 module Demo.Ch06b
 
 enum Pair<A, B> { MkPair(A, B) }
@@ -29,7 +29,7 @@ types.
 Wherever a type is expected, a **lowercase** identifier is a type variable and
 an **Uppercase** one is a concrete type or constructor:
 
-```flint
+```tes
 function identity<T>(x: T) -> T = x
 
 function firstOr<T>(xs: Array<T>, fallback: T) -> T = match first(xs) {
@@ -48,7 +48,7 @@ specific named type". You do not write `let`-style type annotations for the body
 
 Enums and records take parameters the same way:
 
-```flint
+```tes
 enum Tree<T> {
   Leaf,
   Node { value: T, left: Tree<T>, right: Tree<T> },
@@ -69,7 +69,7 @@ By default a type parameter is completely opaque: the body can pass a `T` around
 and store it, but cannot compare, show, or hash it, because nothing guarantees
 `T` supports those operations. A **bound** adds that guarantee:
 
-```flint
+```tes
 import Std.Control (Show)
 
 function describe<T: Show>(x: T) -> String = `= ${show(x)}`
@@ -81,7 +81,7 @@ the call site, the compiler checks that the concrete type actually has one.
 
 Combine bounds with `+`:
 
-```flint
+```tes
 module Demo.Ch06a
 
 import Std.Control (Eq, Show)
@@ -99,10 +99,10 @@ parameter lists the traits it must satisfy. The `a == b` here is backed by the
 
 At a call site where the concrete type is known, a bound resolves to the single
 coherent instance and disappears — the call is direct. But inside a generic body,
-`T` is still unknown, so the instance has to be *passed in*. Flint threads it as
+`T` is still unknown, so the instance has to be *passed in*. tes threads it as
 a hidden leading parameter, a **dictionary**:
 
-```flint
+```tes
 function announce<T: Show>(x: T) -> String = `= ${show(x)}`
 
 function demo() -> String = announce(Spades)   // Spades : Suit, Show<Suit> exists
@@ -127,17 +127,17 @@ tree-shaking can prove which instances a program actually uses.
 ## Kinds are declared, not inferred
 
 Ordinary type parameters stand for *types* (kind `Type`). A few traits — like
-`Functor` and `Monad` — abstract over a *type constructor* instead. Flint marks
+`Functor` and `Monad` — abstract over a *type constructor* instead. tes marks
 that with a `_` hole in the parameter, and only in trait and impl heads:
 
-```flint
+```tes
 trait Monad<M<_>> { ... }           // M is a constructor: Type -> Type
 impl<E> Monad<Result<_, E>> { ... } // fill the hole with a concrete ctor
 ```
 
 The hard boundary: **plain functions cannot be generic over a constructor.**
 
-```flint
+```tes
 function traverse<M<_>>(...) -> ...   // SYNTAX ERROR
 ```
 
@@ -155,7 +155,7 @@ for the trait side and [Do-notation](./13-do-notation.md) for using `Monad`.
 Type parameters are a compile-time fiction: they erase completely. A generic
 function with no bounds is just a function:
 
-```flint
+```tes
 function identity<T>(x: T) -> T = x
 ```
 
@@ -166,7 +166,7 @@ function identity(x) { return x; }
 The one thing that *does* survive is a bound, and it survives as a plain extra
 argument — the dictionary:
 
-```flint
+```tes
 function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 ```
 
@@ -176,7 +176,7 @@ function describe($Show, x) { return `= ${$Show.show(x)}`; }
 
 If you come from TypeScript, the erasure is familiar — `<T>` vanishes at
 runtime there too. The difference is bounds. TypeScript's `<T extends Show>` is
-purely a compile-time check and leaves no runtime trace; Flint's `<T: Show>`
+purely a compile-time check and leaves no runtime trace; tes's `<T: Show>`
 also leaves a runtime value — the instance object — because trait methods are
 resolved to *actual functions* that have to be handed to the body. You never
 write that argument yourself: the compiler inserts it at the call site from the

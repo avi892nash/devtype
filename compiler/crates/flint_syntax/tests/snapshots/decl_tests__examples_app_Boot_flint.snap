@@ -1,5 +1,0 @@
----
-source: crates/flint_syntax/tests/decl_tests.rs
-expression: sexp
----
-(file (module App.Boot) (import App.Config (items (AppConfig))) (import Assets.Config (items (config)) (attr type "json")) (import Std.Meta (items (meta))) (export fn baseUrl (params) -> (app String) (body (field (id meta) url))) (export fn configuredTitle (params) -> (app String) (body (field (id config) title))))

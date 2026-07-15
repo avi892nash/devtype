@@ -11,6 +11,6 @@
     "best-effort: suppressed under rest/default params; fewer JS params is legal arg-ignoring"
   ],
   "helps": [
-    "align the JS parameter list with the Flint arity"
+    "align the JS parameter list with the Tes arity"
   ]
 }

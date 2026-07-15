@@ -9,12 +9,12 @@
         "showToolbar",
         "main"
       ],
-      "file": "main.8899a3a6b0.js",
+      "file": "main.925d234282.js",
       "hints": {
         "prefetch": false,
         "preload": false
       },
-      "integrity": "blake3-8899a3a6b0",
+      "integrity": "blake3-925d234282",
       "kind": "entry",
       "modules": [
         "App.Ui",
@@ -22,14 +22,14 @@
       ],
       "size": {
         "decls": 5,
-        "gzipBytes": 369,
-        "minifyBytes": 832,
+        "gzipBytes": 366,
+        "minifyBytes": 822,
         "mode": "estimate",
-        "rawBytes": 1086
+        "rawBytes": 1074
       },
       "sources": [
-        "examples/app/Ui.flint",
-        "examples/app/Main.flint"
+        "examples/app/Ui.tes",
+        "examples/app/Main.tes"
       ]
     },
     "c1": {
@@ -38,12 +38,12 @@
         "mount",
         "toolbar"
       ],
-      "file": "chunks/editor.951edc12b6.js",
+      "file": "chunks/editor.7c6c44a85d.js",
       "hints": {
         "prefetch": true,
         "preload": false
       },
-      "integrity": "blake3-951edc12b6",
+      "integrity": "blake3-7c6c44a85d",
       "kind": "async",
       "modules": [
         "App.Editor.Mount",
@@ -54,11 +54,11 @@
         "gzipBytes": 177,
         "minifyBytes": 264,
         "mode": "estimate",
-        "rawBytes": 403
+        "rawBytes": 401
       },
       "sources": [
-        "examples/app/Editor/Mount.flint",
-        "examples/app/Editor.flint"
+        "examples/app/Editor/Mount.tes",
+        "examples/app/Editor.tes"
       ]
     }
   },

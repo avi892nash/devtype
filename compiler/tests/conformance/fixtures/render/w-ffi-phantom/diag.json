@@ -1,7 +1,7 @@
 {
   "code": "W-FFI-PHANTOM",
   "message": "the type variable `T` appears only in the return \u2014 unimplementable except by coercion",
-  "source": "input.flint",
+  "source": "input.tes",
   "primary": {
     "start": 74,
     "end": 75

@@ -10,7 +10,7 @@ const CHUNK_CACHE = new Map();           // chunkId -> Promise (dedup dep preloa
 const Ok = (v) => ({ tag: "Ok", _0: v });
 const Err = (e) => ({ tag: "Err", _0: e });
 
-export function __flintInitManifest(m, remotes) {
+export function __tesInitManifest(m, remotes) {
   MANIFEST = m;
   REMOTES = remotes || [];
 }
@@ -44,7 +44,7 @@ function __withTimeout(promise, ms) {
 // thunk; `project` reads referenced members. NEVER throws: a fetch failure
 // becomes Err(ImportError) -> typed channel. No MANIFEST.modules[id]
 // indirection, no computed import(), no undefined-sniffing.
-export async function __flintImport(loader, project, opts) {
+export async function __tesImport(loader, project, opts) {
   let attempts = (opts && opts.retry) || 0;
   for (;;) {
     try {

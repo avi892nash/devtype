@@ -3,7 +3,7 @@
 [← Back to the guide](../index.md)
 
 An enum is a type that is exactly one of several shapes. Matching is how you take
-one apart — and Flint's `match` is an expression the compiler proves you have
+one apart — and tes's `match` is an expression the compiler proves you have
 handled completely. Together they replace the whole family of tagged-union,
 discriminated-object, and null-check patterns with one construct that cannot be
 left with a hole.
@@ -12,7 +12,7 @@ left with a hole.
 
 An enum lists its **variants**. A variant may carry a payload or not:
 
-```flint
+```tes
 enum Shape {
   Circle(Number),
   Rect(Number, Number),
@@ -22,7 +22,7 @@ enum Shape {
 
 Each variant is a constructor. You build a value by calling it:
 
-```flint
+```tes
 let c = Circle(2.0)
 let r = Rect(3.0, 4.0)
 ```
@@ -40,7 +40,7 @@ const c = Circle(2.0);
 A variant with no payload is a plain constant — constructing it allocates
 nothing new:
 
-```flint
+```tes
 enum Event {
   Click { x: Int, y: Int },
   Key(Char),
@@ -57,7 +57,7 @@ const Closed = { tag: "Closed" };
 A variant's payload can be a **record** instead of positional fields, when the
 pieces deserve names:
 
-```flint
+```tes
 enum Event {
   Click { x: Int, y: Int },
   Key(Char),
@@ -67,7 +67,7 @@ enum Event {
 
 You construct a record-payload variant by passing the record to it:
 
-```flint
+```tes
 let e = Click({ x: 10, y: 20 })
 ```
 
@@ -75,7 +75,7 @@ let e = Click({ x: 10, y: 20 })
 
 An enum can be generic. The classic example is a binary tree:
 
-```flint
+```tes
 enum Tree<T> {
   Leaf,
   Node { value: T, left: Tree<T>, right: Tree<T> },
@@ -90,7 +90,7 @@ shape.
 The types you use for absence and failure are not built-in magic — they are
 ordinary enums from the standard library:
 
-```flint
+```tes
 enum Option<T>    { Some(T), None }
 enum Result<T, E> { Ok(T), Err(E) }
 ```
@@ -103,7 +103,7 @@ handling is [chapter 9](./09-errors-as-values.md).
 You take an enum apart with `match`. It is an **expression** — it produces a
 value — and every arm must produce the same type:
 
-```flint
+```tes
 export function area(s: Shape) -> Number {
   match s {
     Circle(r)    => 3.14159 * r * r,
@@ -133,7 +133,7 @@ proved the match covers every variant, so none is needed.
 
 If you leave out a variant, the program does not compile:
 
-```flint
+```tes
 match s {
   Circle(r)  => 3.14159 * r * r,
   Rect(w, h) => w * h,
@@ -152,7 +152,7 @@ set:
 
 **Wildcard** `_` — matches anything, binds nothing:
 
-```flint
+```tes
 match o {
   Some(_) => "present",
   None    => "absent",
@@ -161,7 +161,7 @@ match o {
 
 **Literal** — matches an exact value:
 
-```flint
+```tes
 match n {
   0 => "zero",
   1 => "one",
@@ -174,7 +174,7 @@ match n {
 **Variant** — `Some(x)`, `Circle(r)`, with nested patterns inside the payload
 parentheses. A record-payload variant wraps a record pattern in those parens:
 
-```flint
+```tes
 export function describe(e: Event) -> String {
   match e {
     Click({ x, y }) => `click ${intToString(x)},${intToString(y)}`,
@@ -187,7 +187,7 @@ export function describe(e: Event) -> String {
 **Record** `{ field, other: pat, .. }` — matches fields by name; `..` ignores
 the rest:
 
-```flint
+```tes
 export function size<T>(t: Tree<T>) -> Int {
   match t {
     Leaf                     => 0,
@@ -199,7 +199,7 @@ export function size<T>(t: Tree<T>) -> Int {
 **Array** `[]`, `[x]`, `[x, ..]` — matches by length and position; `..` matches
 any remaining elements:
 
-```flint
+```tes
 export function headLabel(xs: Array<Int>) -> String {
   match xs {
     []           => "empty",
@@ -227,7 +227,7 @@ function headLabel(xs) {
 A guard adds a `Bool` condition to an arm with `if`. The arm matches only when
 the pattern fits *and* the guard holds:
 
-```flint
+```tes
 match xs {
   []           => "empty",
   [x] if x > 0 => "one positive",
@@ -244,7 +244,7 @@ the unguarded `[x, ..]` fallthrough.
 
 Patterns compose. You can match structure several levels deep in one arm:
 
-```flint
+```tes
 match result {
   Ok(Some(x)) => x,
   Ok(None)    => 0,
@@ -264,7 +264,7 @@ twice or pull a value out only to inspect it again.
   always one of the known values.
 - **`match` is `switch`, with the safety net welded on.** A flat match is
   literally a `switch (x.tag)`. But where TypeScript's exhaustiveness depends on
-  a `never`-typed `default` you have to remember to add, Flint checks it for you
+  a `never`-typed `default` you have to remember to add, tes checks it for you
   and rejects a match that misses a case — no ceremony, no escape hatch.
 - **`Option` replaces `T | null`, and `match` replaces the `?.`/`??` dance.**
   Instead of optional chaining that quietly short-circuits, you name both the

@@ -1,12 +1,12 @@
-# Flint
+# tes
 
-Flint is a statically-typed language that compiles to readable JavaScript.
+tes is a statically-typed language that compiles to readable JavaScript.
 
 It keeps four things that usually trade off against each other: **PureScript-grade
 soundness**, **TypeScript-grade compile speed**, **Rust-grade error handling**,
 and **JavaScript output you can actually read**.
 
-```flint
+```tes
 module Store
 
 import Std.Array (first, fold)
@@ -43,14 +43,14 @@ That module compiles to plain ESM — tagged objects for the enum, a direct call
 for the pipe, a `switch` for the `match`, one thunk for the `Effect` — with no
 runtime framework and nothing you did not ask for.
 
-## What Flint gives you
+## What tes gives you
 
 - **Soundness by construction.** No `null`, no `undefined`, no truthiness, no
   implicit coercion. Absence is `Option`, recoverable failure is `Result`, and
   the only way to crash is the explicit `!`.
 - **Fast, incremental checking.** Every declaration has a mandatory boundary
   signature, so checking is per-declaration — parallel, cached, and free of
-  whole-program inference or type-level computation. Auto-derived `.fli`
+  whole-program inference or type-level computation. Auto-derived `.tei`
   interface files mean a body edit rechecks nothing downstream.
 - **Honest errors.** `Result` and `?` for failure-as-data; typed `throws`
   exceptions with a single `try`/`catch` boundary for pipelines that should
@@ -69,12 +69,12 @@ runtime framework and nothing you did not ask for.
 
 ```console
 $ cd compiler && cargo build --release      # build the compiler
-$ flint check  path/to/project              # type-check
-$ flint build  path/to/project              # emit ESM + manifest to outDir
+$ tes check  path/to/project              # type-check
+$ tes build  path/to/project              # emit ESM + manifest to outDir
 ```
 
 The full walkthrough — first project, running the output under Node, and the
-playground (`cargo run -p flint_playground`) — is in
+playground (`cargo run -p tes_playground`) — is in
 **[docs/getting-started.md](docs/getting-started.md)**.
 
 ## Documentation
@@ -117,11 +117,11 @@ Start at **[docs/index.md](docs/index.md)**.
 ## Repository layout
 
 ```
-grammar/flint.ebnf   The normative grammar.
+grammar/tes.ebnf     The normative grammar.
 compiler/            The compiler (a Rust workspace) and the standard library
                      under compiler/std/.
 docs/                This documentation set.
-examples/            Runnable Flint: a showcase, FFI examples, and an app.
+examples/            Runnable tes: a showcase, FFI examples, and an app.
 ```
 
 ## License

@@ -1,6 +1,6 @@
-# `flint.json` reference
+# `tes.json` reference
 
-Every project has a `flint.json` at its root. It declares the entry points, how
+Every project has a `tes.json` at its root. It declares the entry points, how
 module paths resolve on disk, and the build/splitting/FFI policy.
 
 [← back to the docs index](../index.md)
@@ -146,14 +146,14 @@ resolve; they mirror the spec's packaging model:
 | `conditions` | array | Ordered condition names (first match wins, `default` fallback) used to pick condition-gated module resolutions and set `meta.env`. |
 | `exports` | object | Per-`ModulePath` condition → `ModulePath` resolution map. |
 | `package` | object | `{ "name": String, "subpaths"?: { "<./sub>": ModulePath } }` — authored subpath entry points; each subpath is its own chunk root. |
-| `barrelHints` | object | `{ "eagerCheck": bool }` — resolve barrel `.fli` re-export edges eagerly (default) or lazily. |
+| `barrelHints` | object | `{ "eagerCheck": bool }` — resolve barrel `.tei` re-export edges eagerly (default) or lazily. |
 
 > **Status:** `conditions`, `exports`, `package`, and `barrelHints` are
 > recognized but not yet consumed by the current build.
 
 ## Notes
 
-- The config is loaded once per invocation. A malformed `flint.json` exits with
+- The config is loaded once per invocation. A malformed `tes.json` exits with
   code `2` (see the [CLI reference](cli.md)).
 - Only `Std` needs an alias to point at a directory outside your source tree —
   the bundled standard library that ships with the compiler.

@@ -2,12 +2,12 @@
 
 A trait is a named set of operations that a type can support; an `impl` supplies
 those operations for one specific type. If you have written Rust, the surface is
-familiar. What differs is the discipline underneath: Flint guarantees there is
+familiar. What differs is the discipline underneath: tes guarantees there is
 **exactly one** implementation of a trait for any given type across your whole
 program, which is what lets calls resolve to a direct function — no runtime
 search, no ambiguity.
 
-```flint
+```tes
 module Demo.Ch05a
 
 import Std.Control (Show)
@@ -33,7 +33,7 @@ then on, any code that has a `Shape` can call the free function `show` on it, an
 any generic function bounded by `Show` accepts a `Shape`.
 
 There is no method-call syntax here. `show(s)` is an ordinary function call —
-Flint has no UFCS, so you never write `s.show()`. `.` is record field access and
+tes has no UFCS, so you never write `s.show()`. `.` is record field access and
 nothing else. Trait methods are reached as free functions, or through the pipe:
 `s |> show`. See [Operators and pipe](./07-operators-and-pipe.md).
 
@@ -41,7 +41,7 @@ nothing else. Trait methods are reached as free functions, or through the pipe:
 
 A trait names a type parameter and lists method signatures over it:
 
-```flint
+```tes
 trait Eq<T> {
   function eq(self: T, other: T) -> Bool
 }
@@ -86,7 +86,7 @@ the instances for the built-in types.
 A **named** type — an `enum` or a named record `type` — is nominal, so it makes
 a valid head. Implement traits on the name:
 
-```flint
+```tes
 type Point = { x: Number, y: Number }
 
 impl Show<Point> {
@@ -97,7 +97,7 @@ impl Show<Point> {
 
 Generic named types work too. Bound the parameters as the impl body needs:
 
-```flint
+```tes
 type Pair<A, B> = { fst: A, snd: B }
 
 impl<A: Show, B: Show> Show<Pair<A, B>> {
@@ -114,12 +114,12 @@ The `impl<A: Show, B: Show>` reads: *given* that `A` and `B` are themselves
 
 You cannot implement a trait for an **anonymous** record or a tuple:
 
-```flint
+```tes
 impl Show<{ x: Number }> { ... }   // E-COHERENCE-HEAD — no nominal head
 ```
 
 An anonymous record has no name to key the instance on, and allowing structural
-heads would reintroduce exactly the subtype-walk cost Flint avoids. Instead,
+heads would reintroduce exactly the subtype-walk cost tes avoids. Instead,
 tuples and anonymous records get `Eq`, `Ord`, `Show`, and `Hash`
 **structurally, from the compiler** — compared and shown field by field, no
 impl required. If you need custom behavior, give the type a name; if you need it
@@ -130,7 +130,7 @@ across many shapes, pass the operations in as function parameters.
 A trait method may carry a default body, written after its signature. An impl
 that omits the method inherits the default; an impl that provides it overrides.
 
-```flint
+```tes
 module Demo.Ch05b
 
 type Point = { export x: Number, export y: Number }
@@ -156,7 +156,7 @@ other methods. `Std.Control`'s `Monad` uses this for `then`, defined once as
 
 A generic function can require that its type parameter implement a trait:
 
-```flint
+```tes
 module Demo.Ch05c
 
 import Std.Control (Show)
@@ -187,12 +187,12 @@ that emitted JavaScript looks like.
 
 Most traits abstract over a plain type (`Eq<T>`). A few abstract over a *type
 constructor* — something like `Option` or `Array` that takes a parameter to
-become a type. Flint allows this in a deliberately narrow form called
+become a type. tes allows this in a deliberately narrow form called
 **HKT-lite**.
 
 A trait head may declare a constructor parameter with a `_` hole:
 
-```flint
+```tes
 trait Functor<F<_>> {
   function map<A, B>(self: F<A>, f: (A) -> B) -> F<B>
 }
@@ -206,7 +206,7 @@ trait Monad<M<_>> {
 `F<_>` declares that `F` is a one-argument constructor (`F<_,_>` would be
 two-argument). An impl head then fills that hole with a concrete constructor:
 
-```flint
+```tes
 module Demo.Ch05e
 
 import Std.Control (Functor)
@@ -241,7 +241,7 @@ Writing `Eq` or `Show` by hand, field by field, does not scale. For a curated
 set of traits, `derive` asks the compiler to generate the impl from the type's
 structure:
 
-```flint
+```tes
 module Demo.Ch05d
 
 type AppConfig = { export port: Int, export host: String }
@@ -263,7 +263,7 @@ The rules:
 - **Generic types auto-add bounds.** `derive impl Eq<Pair>` for
   `type Pair<A, B>` generates `impl<A: Eq, B: Eq> Eq<Pair<A, B>>` for you:
 
-  ```flint
+  ```tes
   module Demo.Ch05f
 
   type Pair<A, B> = { export fst: A, export snd: B }
@@ -286,7 +286,7 @@ reflection library; see [Errors as values](./09-errors-as-values.md) and the
 
 An impl compiles to a **plain object of methods**, named `Trait_Head`:
 
-```flint
+```tes
 trait Show<Shape> { function show(self: Shape) -> String }
 impl Show<Shape> { function show(self: Shape) -> String { ... } }
 ```
@@ -308,7 +308,7 @@ That direct naming is *only* possible because of coherence: there is exactly one
 `Show` for `Shape`, so `Show_Shape` unambiguously names it. A bounded generic
 threads the dictionary as an ordinary parameter:
 
-```flint
+```tes
 function announce<T: Show>(x: T) -> String
 ```
 

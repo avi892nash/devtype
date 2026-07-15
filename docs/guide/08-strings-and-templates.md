@@ -1,12 +1,12 @@
 # Strings and templates
 
-Flint has two string literals. Plain double-quoted strings are exactly their
+tes has two string literals. Plain double-quoted strings are exactly their
 contents — no interpolation, no surprises. Backtick templates interpolate with
 `${…}`, exactly like JavaScript, and compile to the *same* template byte for
 byte. Concatenation is the `++` operator; everything else you do to a string is
 an ordinary function from `Std.String`.
 
-```flint
+```tes
 module Demo.Ch08a
 
 import Std.String (trim)
@@ -23,7 +23,7 @@ function clean(s: String) -> String = trim(s)
 A double-quoted string is literal. `${` inside it is just those two characters —
 there is no interpolation to escape or suppress:
 
-```flint
+```tes
 function label() -> String = "total: ${count}"   // the text  total: ${count}
 ```
 
@@ -43,7 +43,7 @@ never interpolate, so there is nothing to suppress.
 
 A backtick template interpolates any expression inside `${…}`:
 
-```flint
+```tes
 function greeting(name: String) -> String = `Hello, ${name}!`
 
 function report(t: Number) -> String = `total = ${numberToString(t)}`
@@ -51,7 +51,7 @@ function report(t: Number) -> String = `total = ${numberToString(t)}`
 function point(x: Int, y: Int) -> String = `(${intToString(x)}, ${intToString(y)})`
 ```
 
-The expression in `${…}` must produce a `String` — Flint does not stringify
+The expression in `${…}` must produce a `String` — tes does not stringify
 values for you, so you call the explicit converter (`intToString`,
 `numberToString`, or a type's `show`) yourself. This is the same discipline as
 everywhere else in the language: no implicit coercion, including no implicit
@@ -61,7 +61,7 @@ Templates share the escape set with plain strings, plus one template-only rule:
 **`\$` suppresses interpolation.** Write `\${…}` to put a literal dollar-brace
 sequence into a template's output rather than interpolating:
 
-```flint
+```tes
 module Demo.Ch08a
 
 function literalDollar(name: String) -> String = `cost is \$${name}`
@@ -76,7 +76,7 @@ templates; in plain strings `${` was never active to begin with.
 Join strings with `++`, the `Semigroup` operator (see
 [Operators and pipe](./07-operators-and-pipe.md)):
 
-```flint
+```tes
 function joined(a: String, b: String) -> String = a ++ " " ++ b
 
 function greet(name: String) -> String = "hi, " ++ name ++ "!"
@@ -96,7 +96,7 @@ operator tells you its type.
 Everything else lives in [`Std.String`](../reference/std.md) as free functions —
 call them directly or through the pipe:
 
-```flint
+```tes
 module Demo.Ch08a
 
 import Std.String (isEmpty, length, concat, split, trim)
@@ -127,17 +127,17 @@ record field access only. Chain them with `|>` when it reads better:
 Both string forms map straight to their JavaScript counterparts. A template is
 emitted **byte-identical** — the interpolations pass through unchanged:
 
-| Flint | JavaScript |
+| tes | JavaScript |
 | --- | --- |
 | `"hi"` | `"hi"` |
 | `` `total = ${numberToString(t)}` `` | `` `total = ${numberToString(t)}` `` |
 | `a ++ b` (String) | `a + b` |
 
 `++` on strings lowers to native `+`, because JavaScript's `+` on two strings is
-exactly concatenation — and Flint has already proven at compile time that both
+exactly concatenation — and tes has already proven at compile time that both
 sides are strings, so there is no coercion risk in the output:
 
-```flint
+```tes
 "hi, " ++ name ++ "!"
 ```
 

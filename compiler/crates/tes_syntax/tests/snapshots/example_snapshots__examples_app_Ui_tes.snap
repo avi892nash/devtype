@@ -1,0 +1,51 @@
+---
+source: crates/tes_syntax/tests/example_snapshots.rs
+expression: rendered
+---
+Module      [SOL]
+Upper      App
+Dot       
+Upper      Ui
+Import      [NL,SOL]
+Upper      Std
+Dot       
+Upper      String
+LParen    
+Ident      concat
+RParen    
+Function    [NL,SOL]
+Ident      banner
+LParen    
+Ident      title
+Colon     
+Upper      String
+RParen    
+Arrow     
+Upper      String
+Eq        
+Ident      concat
+LParen    
+StrLit     \"== \"
+Comma     
+Ident      title
+RParen    
+Export      [NL,SOL]
+Function  
+Ident      renderHome
+LParen    
+RParen    
+Arrow     
+Upper      Effect
+Lt        
+Upper      Unit
+Gt        
+LBrace    
+Ident      println  [NL,SOL]
+LParen    
+Ident      banner
+LParen    
+StrLit     \"Home\"
+RParen    
+RParen    
+RBrace      [NL,SOL]
+Eof         [NL,SOL]

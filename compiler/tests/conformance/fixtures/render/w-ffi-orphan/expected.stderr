@@ -1,5 +1,5 @@
 warning[W-FFI-ORPHAN]: companion `Stale.ffi.js` exists but `App.Stale` declares no `foreign` value members
- --> input.flint:1:8
+ --> input.tes:1:8
   |
 1 | module App.Stale
   |        ^^^^^^^^^

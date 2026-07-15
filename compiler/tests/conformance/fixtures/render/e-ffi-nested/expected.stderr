@@ -1,5 +1,5 @@
 error[E-FFI-NESTED]: `foreign` member `now` is not allowed in a nested `module` block
- --> input.flint:4:27
+ --> input.tes:4:27
   |
 4 |   export foreign function now() -> Int
   |                           ^^^

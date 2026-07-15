@@ -1,0 +1,15 @@
+module Std.String
+
+// UTF-16 text operations. All foreign-backed (String is a JS primitive).
+
+export foreign function isEmpty(s: String) -> Bool
+export foreign function length(s: String) -> Int
+export foreign function concat(a: String, b: String) -> String
+export foreign function split(s: String, sep: String) -> Array<String>
+export foreign function trim(s: String) -> String
+
+// NOTE: `String` satisfies `Semigroup` (backing the `++` operator) STRUCTURALLY,
+// exactly like the primitive `Eq`/`Ord` instances — there is no explicit
+// `impl Semigroup<String>` because `String` is a built-in primitive with no
+// defining module (an explicit impl would be an orphan). The `++` operator on a
+// `String` lowers to native `+` (see tes_codegen).

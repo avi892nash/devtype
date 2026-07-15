@@ -1,5 +1,5 @@
 error[E-COHERENCE-DUP]: conflicting instances of `Show` for `Color`
-  --> input.flint:10:6
+  --> input.tes:10:6
    |
 10 | impl Show<Color> {
    |      ^^^^^^^^^^^ duplicate instance here

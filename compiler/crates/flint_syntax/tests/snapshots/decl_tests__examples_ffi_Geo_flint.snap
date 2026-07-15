@@ -1,5 +1,0 @@
----
-source: crates/flint_syntax/tests/decl_tests.rs
-expression: sexp
----
-(file (module App.Geo) (import Std.Except (items (Except))) (export record Coords = (rec (lat: (app Number)) (lon: (app Number)) (accuracy: (app Number)))) (export foreign type GeoWatch) (export foreign fn async currentPosition (params (timeoutMs (app Int))) -> (app Coords) throws (app JsError)) (export foreign fn watchPosition (params (onFix (fn ((app Coords)) -> (app Effect (app Unit))))) -> (app Effect (app GeoWatch))) (export foreign fn clearWatch (params (w (app GeoWatch))) -> (app Effect (app Unit))) (export foreign let lastKnown : (app Effect (app Option (app Coords)))) (export foreign fn distanceMeters (params (a (app Coords)) (b (app Coords))) -> (app Number)) (export fn async locate (params) -> (app Coords) throws (app JsError) (body (block (result (await (call (id currentPosition) (int 5000))))))))

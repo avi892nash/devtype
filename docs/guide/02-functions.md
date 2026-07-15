@@ -2,7 +2,7 @@
 
 [← Back to the guide](../index.md)
 
-Functions are where Flint's central bargain becomes concrete: you write the
+Functions are where tes's central bargain becomes concrete: you write the
 types at the boundary, and in exchange the compiler checks every declaration on
 its own, fast, and hands you readable JavaScript on the other side. This chapter
 covers how to declare functions, the two body forms, early exit, and the arrow
@@ -13,7 +13,7 @@ lambdas and closures you pass around.
 A function declaration names its parameters with their types and states its
 return type after `->`:
 
-```flint
+```tes
 export function area(w: Number, h: Number) -> Number {
   w * h
 }
@@ -54,7 +54,7 @@ A function body is either a **block** in braces or a single **expression** after
 
 The block form runs a sequence of bindings and ends in an expression:
 
-```flint
+```tes
 export function area(w: Number, h: Number) -> Number {
   w * h
 }
@@ -62,7 +62,7 @@ export function area(w: Number, h: Number) -> Number {
 
 The expression form is for one-liners:
 
-```flint
+```tes
 export function double(x: Int) -> Int = x * 2
 export function ignore() -> Unit = ()
 ```
@@ -80,7 +80,7 @@ whose only statement is `expr`.
 A block's value is its **last expression**. You do not write `return` for the
 normal case — the final expression *is* the result:
 
-```flint
+```tes
 export function midpoint(lo: Int, hi: Int) -> Int {
   let sum = lo + hi
   sum / 2            // this is what the function returns
@@ -103,7 +103,7 @@ leaves no dangling `return` to forget.
 `return` exists, and it is for exactly one thing: bailing out early, before the
 end of the block.
 
-```flint
+```tes
 export function firstPositive(a: Int, b: Int) -> Int {
   if a > 0 { return a }
   if b > 0 { return b }
@@ -119,7 +119,7 @@ function firstPositive(a, b) {
 }
 ```
 
-Idiomatic Flint uses `return` sparingly — a `match` or an `if`/`else`
+Idiomatic tes uses `return` sparingly — a `match` or an `if`/`else`
 expression usually says the same thing more directly. Reach for `return` when a
 guard clause up front genuinely reads better than nesting the rest of the body
 in an `else`.
@@ -129,7 +129,7 @@ in an `else`.
 An anonymous function uses JavaScript's arrow syntax. The parentheses around the
 parameters are **required**, even for a single parameter:
 
-```flint
+```tes
 let inc = (n: Int) => n + 1
 let add = (a: Int, b: Int) => a + b
 ```
@@ -145,7 +145,7 @@ When the expected type is known (for example, the callback argument to a
 higher-order function), the parameter types are **inferred** from it, so you can
 drop the annotations:
 
-```flint
+```tes
 export function applyTwice(f: (Int) -> Int, x: Int) -> Int = f(f(x))
 
 export function counter() -> Int {
@@ -157,7 +157,7 @@ export function counter() -> Int {
 
 A parameter you don't use is written `(_)`, which discards it:
 
-```flint
+```tes
 map(xs, (_) => 0)      // ignore each element, produce 0
 ```
 
@@ -169,7 +169,7 @@ trailing-expression rule as a named function.
 A lambda captures the bindings in scope where it is written. Returning one is
 the ordinary way to build a specialized function:
 
-```flint
+```tes
 export function adder(n: Int) -> (Int) -> Int = (x) => x + n
 ```
 
@@ -189,20 +189,20 @@ bug.
 A function can be generic over a type it doesn't care about the details of. Type
 parameters go in angle brackets after the name:
 
-```flint
+```tes
 function id<T>(x: T) -> T = x
 ```
 
 Often you need the type to support some operation — to be printable, comparable,
 hashable. You require that with a **bound**, `T: Trait`:
 
-```flint
+```tes
 export function describe<T: Show>(x: T) -> String = `value = ${show(x)}`
 ```
 
 Multiple bounds combine with `+`:
 
-```flint
+```tes
 function dedupe<T: Eq + Hash>(xs: Array<T>) -> Array<T> { /* … */ }
 ```
 
@@ -215,12 +215,12 @@ full, including how bounds compile to dictionary arguments, are
 ## In JavaScript terms
 
 - **Signatures are mandatory, and that is the speed story.** TypeScript infers
-  return types and leans on whole-program analysis; Flint requires the full
+  return types and leans on whole-program analysis; tes requires the full
   signature so it can check each function in isolation. You write a bit more up
   front and get fast, per-declaration checking — and a guarantee that the
   annotation you read is the one that was verified.
 - **No implicit `return` to forget.** Like an arrow function's expression body,
-  a Flint block's last expression is its value. `return` is reserved for early
+  a tes block's last expression is its value. `return` is reserved for early
   exit, the way a guard clause uses it.
 - **Arrow lambdas, with the parens locked on.** `(x) => x + 1` is exactly the JS
   arrow you know, except the parentheses are always required and the parameter

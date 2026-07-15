@@ -1,199 +1,129 @@
 # Flint
 
-A small, **sound**, statically-typed language that compiles to readable JavaScript.
+Flint is a statically-typed language that compiles to readable JavaScript.
 
-Flint is the answer to one specific wish:
-
-> *PureScript's type checking, ReScript's compile speed, Rust's error handling,
-> none of JavaScript's weirdness — and easier to read than any of them.*
+It keeps four things that usually trade off against each other: **PureScript-grade
+soundness**, **TypeScript-grade compile speed**, **Rust-grade error handling**,
+and **JavaScript output you can actually read**.
 
 ```flint
-module Example
+module Store
 
-function divide(a: Int, b: Int) -> Result<Int, String> {
-  if b == 0 {
-    Err("divide by zero")
-  } else {
-    Ok(a / b)
+import Std.Array (first, fold)
+
+// A closed record — no null; absence is Option.
+export type Item = { export name: String, export price: Int, export qty: Int }
+
+// A recoverable error, as data.
+export enum CartError { export Empty, export BadQty(String) }
+
+function lineTotal(it: Item) -> Int = it.price * it.qty
+
+// Errors are values: the return type tells the whole story.
+export function checkout(items: Array<Item>) -> Result<Int, CartError> {
+  match first(items) {
+    None    => Err(Empty),
+    Some(_) => {
+      let total = items |> fold(0, (acc, it) => acc + lineTotal(it))
+      if total < 0 { Err(BadQty("negative")) } else { Ok(total) }
+    },
   }
 }
 
-function run() -> Result<Int, String> {
-  let x = divide(10, 2)?      // `?` short-circuits on Err, like Rust
-  let y = divide(x, 0)?       // returns Err("divide by zero") from here
-  Ok(x + y)
-}
-```
-
----
-
-## Why Flint exists (mapped to your requirements)
-
-| You asked for | Flint's answer |
-| --- | --- |
-| **PureScript-like type checking** | Sound H-M-style types, algebraic data types (`enum`), row-polymorphic records, and coherent type classes (`trait`/`impl`). |
-| **Ditch constructs that blow up compile time** | No whole-program inference, no structural subtyping, no type-level computation. See below. |
-| **Compile speed like TypeScript (or better)** | Type-checking is **per-declaration**: each function checks against its own signature, so checking is parallel and incremental. |
-| **Rust-like Flow monad** | `Result<T,E>` & `Option<T>` are built in, with the `?` operator. A general `do { }` do-block covers any `Monad` (a real trait, HKT-lite), and the four known monads — `Option`, `Result`, `Effect`, `Promise` — get **normative flat JS**: early returns, one thunk, native `async/await`. Never a bind chain. Deep fallible pipelines use the `throws` effect (colored like `async`) with one `try` at the boundary. |
-| **try/catch type safety** | Fallibility is a typed, `async`-like effect: `function f(...) -> T throws E` colors its callers; a `try { … } catch (e: E) { … }` block (shaped like `if`/`else`, both arms the same type) discharges to `Result<T, E>` (= `Except<T>` when `E = JsError`). FFI bindings are colored `throws JsError`; the glue normalizes raw JS failures into the typed channel, and panics are never caught. |
-| **No JS weirdness** | No `null`/`undefined`, no truthiness, no implicit coercion, no `this` games. `==` is structural. |
-| **Easier than ReScript & Flow** | Familiar braces + `enum`/`match`/`trait`/`impl`/`async`/`await`, Rust/TS-shaped, no point-free operator soup. |
-| **Module system & bundling** | `export` visibility, dotted-path imports, automatic type-only erasure, typed `import … with { type: "json" }` assets, `foreign` companion-file FFI for npm/JS, type-safe fallible `import()` code splitting, provable tree-shaking, `.fli` incremental interfaces. |
-
----
-
-## The compile-speed thesis
-
-ReScript is fast because OCaml's backend is fast — but the syntax/semantics are foreign.
-TypeScript is familiar but gets slow on big projects. The three biggest cost centers
-in a JS-targeting type checker are:
-
-1. **Whole-program type inference.** If a function's type can only be known by
-   inferring the entire module graph, the checker can't be incremental.
-   → **Flint requires a signature on every top-level binding and function.**
-   Bodies use *local, bidirectional* inference. Each declaration is checked in
-   isolation against a known interface, so checking is embarrassingly parallel
-   and trivially cacheable. Change one function, recheck one function.
-
-2. **Structural subtyping.** TS's assignability check is a recursive,
-   memo-heavy structural comparison — this is what makes large unions/intersections
-   crawl. → **Flint has no subtyping.** Types are nominal; the only "widening"
-   is row-polymorphic record extension, which is plain unification (linear).
-
-3. **Type-level computation** (conditional types, mapped types, recursive
-   generics). These run a small interpreter at compile time.
-   → **Flint has none.** Generics are parametric only.
-
-Net effect: a checker that is closer to "parse + local unify + direct trait
-lookup" than to "solve the whole program," which is what gets you ReScript-ish
-speed with TypeScript-ish familiarity.
-
-What we deliberately **cut from PureScript/Haskell** to stay fast and simple:
-higher-kinded type-class hierarchies beyond a curated core, functional
-dependencies, orphan instances, and lazy evaluation. Instances are **coherent**
-(global, canonical, non-overlapping) so resolution is a hash lookup, never a search.
-
----
-
-## No JavaScript weirdness
-
-| JS footgun | Flint |
-| --- | --- |
-| `null` / `undefined` | Removed. Absence is `Option<T>` (`Some`/`None`). |
-| `if (x)` truthiness | `if` requires a `Bool`. `if ("") {}` won't compile. |
-| `==` vs `===`, coercion | One `==`, structural, via the `Eq` trait. No coercion anywhere. |
-| `1 + "2"` | `+` is numeric only. String/array join is `++` or `` `${}` `` template interpolation. |
-| `var`, hoisting, reassignment | Everything is immutable — `let` only, no `mut`, no reassignment. Mutation exists solely as `Ref<T>` inside `Effect` (PureScript-style), so pure functions stay pure. |
-| `this`, prototype surprises | No `this`. Methods are ordinary functions, called free-standing (`f(x, y)`) or with the pipe (`x \|> f(y)` == `f(x, y)`). |
-| Uncaught exceptions | Every throw is typed: `throws E` is part of the signature, propagation requires the caller's color, and a `try { … } catch (e: E) { … }` block reifies to `Result`. Raw JS failures are normalized into the typed channel at the FFI glue. Panics (`!`) are never caught — the only crash channel. |
-| Float-only numbers | `Int` (safe integer) and `Number` (f64) are distinct; conversions are explicit. |
-
----
-
-## Modules, interop & bundling (at a glance)
-
-Full spec: [`docs/modules-and-bundling.md`](docs/modules-and-bundling.md).
-
-```flint
-module Auth.Session
-
-import Std.String (isEmpty)            // one import form; type-only use auto-erases
-import Domain.UserId (UserId)
-
-export type Session = { export user: String, export token: String }
-export function login(user: String) -> Option<Session> { /* ... */ }
-function mint(user: String) -> String = `tok:${user}`   // private: shaken
-```
-
-- **Visibility** — private by default; `export` (TS-style) is the interface;
-  per-field/per-variant `export` gives abstract types.
-- **Multiple modules per file** — `module Types { … }` blocks are real child
-  modules with lexical sharing; `flint.json "sealed"` makes a facade's
-  subtree un-importable from outside, so `import(Facade)` is an airtight
-  code-split unit.
-- **Code splitting** — TS syntax, typed and fallible:
-  `let m = await import(App.Editor)?` gives a precise `Module<P>`; a failed
-  chunk fetch is an `Err`, never a hidden throw. Splitting policy lives in
-  `flint.json splitting`.
-- **Interop** — one mechanism: `foreign` members + a sibling `.ffi.js`
-  companion (verified exports, purity-linted top level); fallible bindings
-  are colored `throws JsError`. Full spec:
-  [`docs/foreign-functions.md`](docs/foreign-functions.md).
-- **Guarantees** — tree-shaking is a theorem (module top level only binds
-  names) and `.fli` interfaces make incremental checking always-on: edit a
-  body, recheck nothing downstream.
-
-## A taste
-
-```flint
-module Showcase
-
-enum Shape {
-  Circle(Number),
-  Rect(Number, Number),
-}
-
-trait Area<T> {
-  function area(self: T) -> Number
-}
-
-impl Area<Shape> {
-  function area(self: Shape) -> Number {
-    match self {
-      Circle(r)   => 3.14159 * r * r,
-      Rect(w, h)  => w * h,
-    }
-  }
-}
-
-// Fallibility is the throws coloring; the glue normalizes raw JS failures.
-// Implemented by the sibling companion file (showcase.ffi.js).
-foreign function readFile(path: String) -> String throws JsError
-
-function loadWidth(path: String) -> Number throws JsError {
-  let text = readFile(path)               // colored caller: direct, propagates
-  okOr(parseNumber(text), JsError("not a number"))?   // Result lifts via C9
-}
-
-// general monadic do-notation when `?` isn't enough
-function pair(xs: Array<Int>, ys: Array<Int>) -> Option<Int> {
-  do {
-    let a <- first(xs)      // <- is monadic bind
-    let b <- first(ys)
-    pure(a + b)
+export function main() -> Effect<Unit> = do {
+  let cart = [Item { name: "pen", price: 150, qty: 3 }]
+  match checkout(cart) {
+    Ok(total) => println(`total = ${intToString(total)}`),
+    Err(_)    => println("cart error"),
   }
 }
 ```
 
----
+That module compiles to plain ESM — tagged objects for the enum, a direct call
+for the pipe, a `switch` for the `match`, one thunk for the `Effect` — with no
+runtime framework and nothing you did not ask for.
+
+## What Flint gives you
+
+- **Soundness by construction.** No `null`, no `undefined`, no truthiness, no
+  implicit coercion. Absence is `Option`, recoverable failure is `Result`, and
+  the only way to crash is the explicit `!`.
+- **Fast, incremental checking.** Every declaration has a mandatory boundary
+  signature, so checking is per-declaration — parallel, cached, and free of
+  whole-program inference or type-level computation. Auto-derived `.fli`
+  interface files mean a body edit rechecks nothing downstream.
+- **Honest errors.** `Result` and `?` for failure-as-data; typed `throws`
+  exceptions with a single `try`/`catch` boundary for pipelines that should
+  interrupt; exhaustive pattern matching; coherent traits.
+- **Readable output.** The four monads that dominate real code (`Option`,
+  `Result`, `Effect`, `Promise`) lower to flat JavaScript — early returns, one
+  thunk, native `async`/`await` — never a bind chain. Traits become plain
+  dictionary objects; the pipe and user operators vanish at compile time.
+- **Provable tree-shaking.** A module's top level only binds names, so dead-code
+  elimination is a theorem, not a heuristic — and it holds across code-split
+  chunks.
+- **One interop mechanism.** `foreign` declarations backed by a verified,
+  hand-written `.ffi.js` companion. npm is consumed the same way.
+
+## Get started
+
+```console
+$ cd compiler && cargo build --release      # build the compiler
+$ flint check  path/to/project              # type-check
+$ flint build  path/to/project              # emit ESM + manifest to outDir
+```
+
+The full walkthrough — first project, running the output under Node, and the
+playground (`cargo run -p flint_playground`) — is in
+**[docs/getting-started.md](docs/getting-started.md)**.
+
+## Documentation
+
+Start at **[docs/index.md](docs/index.md)**.
+
+- **Guide** — the language tour, chapter by chapter:
+  [values](docs/guide/01-values-and-types.md) ·
+  [functions](docs/guide/02-functions.md) ·
+  [records](docs/guide/03-records-and-tuples.md) ·
+  [enums & matching](docs/guide/04-enums-and-matching.md) ·
+  [traits](docs/guide/05-traits-and-impls.md) ·
+  [generics](docs/guide/06-generics.md) ·
+  [operators & pipe](docs/guide/07-operators-and-pipe.md) ·
+  [strings](docs/guide/08-strings-and-templates.md) ·
+  [errors as values](docs/guide/09-errors-as-values.md) ·
+  [typed exceptions](docs/guide/10-typed-exceptions.md) ·
+  [effects](docs/guide/11-effects.md) ·
+  [async](docs/guide/12-async.md) ·
+  [do-notation](docs/guide/13-do-notation.md) ·
+  [for-comprehensions](docs/guide/14-for-comprehensions.md) ·
+  [modules](docs/guide/15-modules.md) ·
+  [FFI](docs/guide/16-ffi.md) ·
+  [code splitting](docs/guide/17-code-splitting.md)
+- **Reference** —
+  [syntax](docs/reference/syntax.md) ·
+  [standard library](docs/reference/std.md) ·
+  [config](docs/reference/config.md) ·
+  [CLI](docs/reference/cli.md) ·
+  [diagnostics](docs/reference/errors.md) ·
+  [JS output](docs/reference/js-output.md) ·
+  [interfaces](docs/reference/interfaces.md) ·
+  [bundling](docs/reference/bundling.md)
+- **Internals** — [compiler architecture](docs/internals/architecture.md)
+  (full write-up in [`compiler/ARCHITECTURE.md`](compiler/ARCHITECTURE.md)).
+- **Design history** — [`docs/DECISIONS.md`](docs/DECISIONS.md) records what was
+  decided and what was deliberately rejected. The documentation describes the
+  language as it is; that file is the only place history lives.
 
 ## Repository layout
 
 ```
-grammar/flint.ebnf            The formal grammar.
-docs/language/Syntax.md       The syntax reference, construct by construct (start here).
-docs/type-system-and-errors.md  Type system + the Result/Except error model in depth.
-docs/compile-to-js.md         How each construct lowers to JavaScript.
-examples/showcase.flint       Annotated end-to-end program.
-examples/showcase.out.js      The JS that program compiles to.
-docs/modules-and-bundling.md  Modules, visibility, imports, interop, code splitting, bundling, .fli.
-docs/monads-and-effects.md    The unified monad & effect system: Monad trait, HKT-lite, do-block lowerings, Except, cold Promise.
-docs/foreign-functions.md     The `foreign` companion-file FFI (PureScript model): contracts, verification, bundling.
-docs/DECISIONS.md             The decision log — all design history lives here, not in the spec docs.
-examples/ffi/                 FFI examples: Geo (companion + compiled glue), Config (derive + Unknown decoding).
-examples/app/                 Multi-module app with a dynamic-import code-split.
-examples/app/dist/            Compiled chunks + runtime loader + build manifest.
-flint.json                    Build config (entries, splitting, assets, externals).
+grammar/flint.ebnf   The normative grammar.
+compiler/            The compiler (a Rust workspace) and the standard library
+                     under compiler/std/.
+docs/                This documentation set.
+examples/            Runnable Flint: a showcase, FFI examples, and an app.
 ```
 
-## Status & next step
+## License
 
-This repo currently defines the **language design and grammar** — the spec a
-compiler implements. The natural next milestone is a reference compiler:
-
-1. Lexer + Pratt/recursive-descent parser straight from `grammar/flint.ebnf`.
-2. Bidirectional type checker with the per-declaration model above.
-3. Trait/instance resolver (coherent dictionary passing).
-4. Tree-walking lowering to JS (templates in `docs/compile-to-js.md`).
-
-Ask and I'll scaffold the lexer + parser for `grammar/flint.ebnf` as a starting point.
+MIT.

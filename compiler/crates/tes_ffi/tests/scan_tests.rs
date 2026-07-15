@@ -515,6 +515,26 @@ fn non_exported_helper_with_destructured_param_scans() {
 }
 
 #[test]
+fn unbalanced_companion_is_e_ffi_parse() {
+    // A companion that does not parse as an ES module (unbalanced brackets) is
+    // `E-FFI-PARSE` (M11 coverage: real trigger through `scan()`, not a
+    // hand-built diagnostic). A well-formed companion must NOT fire it.
+    assert!(
+        has("export function f( {\n", "E-FFI-PARSE"),
+        "unbalanced companion should fire E-FFI-PARSE: {:?}",
+        codes("export function f( {\n")
+    );
+    assert!(
+        has("export const g = [1, 2\n", "E-FFI-PARSE"),
+        "unclosed array should fire E-FFI-PARSE"
+    );
+    assert!(
+        !has("export function f(a) { return a; }\n", "E-FFI-PARSE"),
+        "balanced companion must not fire E-FFI-PARSE"
+    );
+}
+
+#[test]
 fn scan_terminates_on_adversarial_inputs() {
     // Regression for the B1 hang: scan() must terminate on ANY input,
     // including stray closers, unbalanced headers, and pathological fragments.

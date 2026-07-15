@@ -60,8 +60,9 @@ export class TesRaise extends Error {
 /**
  * `TesTrustError` — a `TesPanic` subclass raised by `--dev` firewalls when
  * an infallible binding throws/rejects (a boundary-contract violation, not an
- * `Err`). The shallow boundary validation is M8; the dev firewall wrapper
- * `$ffi` below ships as identity-passthrough until then.
+ * `Err`). The `$ffi` wrapper below already implements the throw-conversion half
+ * (try/catch → `TesTrustError`), but codegen does not emit calls to it yet, and
+ * the witness-driven shallow shape validation is still unimplemented.
  */
 export class TesTrustError extends TesPanic {
   constructor(message, cause) {
@@ -104,14 +105,16 @@ export function panic(msg) {
 }
 
 // ---------------------------------------------------------------------------
-// Dev-mode FFI firewall (docs/foreign-functions.md §7). The SHALLOW boundary
-// validation is M8 work; these ship as identity-passthrough wrappers so a
-// `--dev` emit resolves its imports and behaves like release. Kept in the
-// kernel companion because `TesTrustError` extends `TesPanic` and shares
-// its identity. Tree-shaken away in release builds.
+// Dev-mode FFI firewall (docs/foreign-functions.md §7). `$ffi` wraps a binding
+// in try/catch, converting an undeclared throw into `TesTrustError`; the
+// witnesses are inert shape descriptors — the SHALLOW validation they describe
+// is not implemented, and codegen does not emit `$ffi` calls yet (every build
+// binds foreign exports directly today). Kept in the kernel companion because
+// `TesTrustError` extends `TesPanic` and shares its identity. Tree-shaken away
+// in release builds.
 // ---------------------------------------------------------------------------
 
-/** Type witnesses are shape descriptors; M8 makes them assert. */
+/** Type witnesses are inert shape descriptors; a future dev-mode makes them assert. */
 export const $num = { kind: "num" };
 export const $str = { kind: "str" };
 export const $recordOf = (...fields) => ({ kind: "record", fields });
@@ -119,7 +122,8 @@ export const $recordOf = (...fields) => ({ kind: "record", fields });
 /**
  * `$ffi(name, fn, retWitness, argWitnesses)` — wrap a NON-Except foreign import
  * so an undeclared throw becomes a `TesTrustError` (a `TesPanic` subclass).
- * M8 adds the shallow argument/return validation the witnesses describe.
+ * The shallow argument/return validation the witnesses describe is a future
+ * dev-mode addition; today the witness parameters are unused.
  */
 export const $ffi = (name, fn, _ret, _args) => (...xs) => {
   try {

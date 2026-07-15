@@ -292,6 +292,31 @@ fn extra_exports_error_mode_fails_the_build_via_cli() {
 }
 
 #[test]
+fn misuse_returns_exit_code_2() {
+    // docs/reference/cli.md §"Exit codes": exit `2` is MISUSE — an unknown
+    // subcommand or flag, or a `tes.json` that failed to load. Distinct from `1`
+    // (the build produced error-severity diagnostics).
+    let p = Proj::new();
+    p.write(
+        "src/A.tes",
+        "module App.A\nexport function f() -> Int = 1\n",
+    );
+
+    // Unknown subcommand.
+    let (_, _, code) = p.run(&["frobnicate"]);
+    assert_eq!(code, 2, "unknown subcommand must exit 2");
+
+    // Unknown flag on a valid subcommand.
+    let (_, _, code) = p.run(&["check", "--no-such-flag"]);
+    assert_eq!(code, 2, "unknown flag must exit 2");
+
+    // A `tes.json` that fails to load (malformed JSON).
+    std::fs::write(p.dir.join("tes.json"), "{ this is not json").unwrap();
+    let (_, _, code) = p.run(&["check"]);
+    assert_eq!(code, 2, "unloadable tes.json must exit 2");
+}
+
+#[test]
 fn companion_diagnostics_render_real_ffi_js_spans() {
     let p = Proj::new();
     p.write(

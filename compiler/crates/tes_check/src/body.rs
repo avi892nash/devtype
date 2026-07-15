@@ -1435,7 +1435,12 @@ impl<'a, 'b> BodyChecker<'a, 'b> {
     /// already `Promise`-typed at the reference (§5, [`Self::instantiate_fn_value`]),
     /// so its value type carries `throws = None` and this check stays quiet.
     fn apply_fn_impl(&mut self, f: &Ty, args: &[ExprId], ast: &Ast, span: Span, color: bool) -> Ty {
-        let fz = self.zonk(f);
+        // Expand type aliases so a call through a function-TYPE alias
+        // (`type H = (Int) -> Int throws String`) is applied through the
+        // `Ty::Fn` branch below — carrying the aliased `throws` color into the
+        // try/catch discharge instead of falling to the "not callable" path
+        // (which would drop the effect and spuriously fire `E-TRY-PURE`).
+        let fz = self.zexp(f);
         match fz {
             Ty::Fn {
                 params,

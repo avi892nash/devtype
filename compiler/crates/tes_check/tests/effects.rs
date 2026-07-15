@@ -1174,3 +1174,39 @@ fn user_monad_prelude(body: &str) -> String {
         {body}"
     )
 }
+
+// ===========================================================================
+// M11 backlog: `throws` discharge through a function-TYPE ALIAS.
+// ===========================================================================
+
+#[test]
+fn trycatch_through_throwing_fn_alias_discharges() {
+    // A call through a function-type alias that carries a `throws` color must
+    // discharge against the enclosing catch exactly like a bare `Ty::Fn` value:
+    // the alias is expanded in the callee-type path, so it is NOT `E-TRY-PURE`
+    // (regression: the alias used to fall to the "not callable" path, dropping
+    // the effect and spuriously firing both `E-TRY-PURE` and `E-TYPE-MISMATCH`).
+    let src = "module M\n\
+        type H = (Int) -> Int throws String\n\
+        export function caller(g: H) -> Int {\n\
+        \x20 try { g(1) } catch (e: String) { 0 }\n\
+        }\n";
+    assert_clean("alias_throws", src);
+}
+
+#[test]
+fn trycatch_through_pure_fn_alias_is_pure() {
+    // The dual: an alias to a PURE function type still counts as pure, so a
+    // try/catch over a call through it fires `E-TRY-PURE` (nothing to catch).
+    let src = "module M\n\
+        type P = (Int) -> Int\n\
+        export function caller(g: P) -> Int {\n\
+        \x20 try { g(1) } catch (e: String) { 0 }\n\
+        }\n";
+    let cs = codes("alias_pure", src);
+    assert!(has(&cs, "E-TRY-PURE"), "expected E-TRY-PURE, got {cs:?}");
+    assert!(
+        !has(&cs, "E-TYPE-MISMATCH"),
+        "pure alias call must be callable, got {cs:?}"
+    );
+}

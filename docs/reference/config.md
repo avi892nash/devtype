@@ -104,7 +104,7 @@ facade an airtight split boundary.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `ffi.devAssertions` | bool | Emit dev-mode boundary assertions around foreign bindings. Affects emit only, never the check cache. |
+| `ffi.devAssertions` | bool | _Reserved; not yet implemented._ Intended to emit dev-mode boundary assertions around foreign bindings (planned — codegen does not emit them yet; see [FFI](../guide/16-ffi.md)). Affects emit only, never the check cache. |
 | `ffi.extraExports` | string | Severity for a companion export not declared `foreign`: `"warn"` (default), `"error"`, or `"allow"`. |
 | `ffi.allowUnsafeTopLevel` | array | `ModulePath`s permitted to have non-declaration companion top level. Requires a matching in-file pragma too (else `E-FFI-OPTOUT`). |
 

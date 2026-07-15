@@ -150,6 +150,35 @@ fn assert_has_code(src: &str, code: &str) {
     );
 }
 
+/// Assert the source parses with ZERO diagnostics.
+fn assert_parses_clean(src: &str) {
+    let codes = codes_of(src);
+    assert!(
+        codes.is_empty(),
+        "expected a clean parse for source:\n{src}\ngot: {codes:?}"
+    );
+}
+
+#[test]
+fn gt_split_closes_generics_ctorholes_and_impl_args() {
+    // Gt-splitting (grammar/tes.ebnf: TypeArgs / Generics / CtorHoles / ImplArgs)
+    // is exercised for TypeArgs in parser_tests.rs; these close a `>>` (and a
+    // `>>>`) at the OTHER three boundaries, each of which must parse cleanly:
+
+    // ImplArgs closing a nested TypeArg: `impl Show<Option<Int>>` -> `>>`.
+    assert_parses_clean("impl Show<Option<Int>> {\n}");
+
+    // ImplArgs closing a CtorHole: `impl Monad<Option<_>>` -> `>>` (the higher-
+    // kinded instance form used throughout std).
+    assert_parses_clean("impl Monad<Option<_>> {\n}");
+
+    // Generics closing a CtorHole in a trait header: `trait Functor<F<_>>`.
+    assert_parses_clean("trait Functor<F<_>> {\n}");
+
+    // A triple close `>>>` — Generics over a CtorHole over a nested TypeArg.
+    assert_parses_clean("impl Show<Result<Option<Int>, String>> {\n}");
+}
+
 #[test]
 fn neg_impl_tuple_target_coherence_head() {
     // A tuple (non-nominal) impl target is E-COHERENCE-HEAD at parse time.

@@ -67,6 +67,19 @@ fn custom_error_in_throws() {
 }
 
 #[test]
+fn foreign_member_in_nested_module_block_is_e_ffi_nested() {
+    // A `foreign` value member declared inside a nested `module` block: the
+    // companion pairs 1:1 with a FILE module, so nested blocks have no companion
+    // file and `foreign` there is `E-FFI-NESTED` (M11 coverage: real end-to-end
+    // trigger through `analyze` + `verify_foreign`, not a hand-built diagnostic).
+    let src = "module SigNested\n\
+        export module Inner {\n\
+        \x20 export foreign function f() -> Int\n\
+        }\n";
+    assert!(has(&codes("SigNested", src), "E-FFI-NESTED"));
+}
+
+#[test]
 fn jserror_throws_is_ok() {
     let src = "module SigCok\n\
         export foreign function parse(s: String) -> Int throws JsError\n";

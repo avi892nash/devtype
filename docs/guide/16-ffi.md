@@ -173,8 +173,9 @@ export const currentPosition = (timeoutMs) =>
 The error component of a foreign fallibility shape is fixed to `JsError` — a
 custom error type there is **E-FFI-EXCEPT-SHAPE**. Convert in the catch arm with
 `mapErr`; there is no implicit conversion. A binding *not* colored `throws` that
-throws anyway is a trust-boundary violation, caught loudly in `--dev` builds and
-undefined in release. See [Typed exceptions](./10-typed-exceptions.md).
+throws anyway is a trust-boundary violation — undefined behavior today, and
+planned to be caught loudly in `--dev` builds (see the boundary-assertions note
+below). See [Typed exceptions](./10-typed-exceptions.md).
 
 ## The boundary contract
 
@@ -191,11 +192,19 @@ program against it and verifies nothing inside the companion. You promise:
 - **Immutability** — the companion never mutates a value it received from or
   returned to tes.
 
-`--dev` builds spot-check representation at each crossing (shallow, O(1)-ish) and
-freeze data arguments, so a lie is loud at the boundary instead of undefined far
-away. Release builds bind the export directly — byte-identical to a build where
-assertions never existed. Full details in
-[reference/interfaces](../reference/interfaces.md).
+> **Dev-mode boundary assertions: planned, not yet emitted.** The design is a
+> `--dev` build that spot-checks representation at each crossing (shallow,
+> O(1)-ish) and freezes data arguments, so a lie is loud at the boundary instead
+> of undefined far away — while release builds bind the export directly,
+> byte-identical to a build where assertions never existed. The runtime scaffold
+> exists (the `$ffi` wrapper — which try/catch-converts an undeclared throw into
+> `TesTrustError` — and the `$num`/`$str`/`$recordOf` shape witnesses in
+> `std/Prim.ffi.js`), but codegen does **not** emit calls to it yet: today every
+> build binds foreign exports directly, and the witnesses are inert shape
+> descriptors. The `ffi.devAssertions` config key is reserved for when
+> this lands. The one boundary guarantee that **is** live today is the `throws`
+> reification firewall (below): an undeclared throw from an infallible binding is
+> undefined behavior now, not a caught `TesTrustError`.
 
 ### Absence crosses as `Option`, not `null`
 

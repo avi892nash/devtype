@@ -1,0 +1,26 @@
+[package]
+name = "devtype_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "devtype"
+path = "src/main.rs"
+
+[lib]
+name = "devtype_cli"
+path = "src/lib.rs"
+
+[dependencies]
+devtype_base = { workspace = true }
+devtype_syntax = { workspace = true }
+devtype_types = { workspace = true }
+devtype_check = { workspace = true }
+devtype_ffi = { workspace = true }
+devtype_codegen = { workspace = true }
+devtype_bundle = { workspace = true }
+rayon = { workspace = true }
+blake3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

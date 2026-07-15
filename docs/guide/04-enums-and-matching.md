@@ -3,7 +3,7 @@
 [← Back to the guide](../index.md)
 
 An enum is a type that is exactly one of several shapes. Matching is how you take
-one apart — and tes's `match` is an expression the compiler proves you have
+one apart — and DevType's `match` is an expression the compiler proves you have
 handled completely. Together they replace the whole family of tagged-union,
 discriminated-object, and null-check patterns with one construct that cannot be
 left with a hole.
@@ -12,7 +12,7 @@ left with a hole.
 
 An enum lists its **variants**. A variant may carry a payload or not:
 
-```tes
+```devtype
 enum Shape {
   Circle(Number),
   Rect(Number, Number),
@@ -22,7 +22,7 @@ enum Shape {
 
 Each variant is a constructor. You build a value by calling it:
 
-```tes
+```devtype
 let c = Circle(2.0)
 let r = Rect(3.0, 4.0)
 ```
@@ -40,7 +40,7 @@ const c = Circle(2.0);
 A variant with no payload is a plain constant — constructing it allocates
 nothing new:
 
-```tes
+```devtype
 enum Event {
   Click { x: Int, y: Int },
   Key(Char),
@@ -57,7 +57,7 @@ const Closed = { tag: "Closed" };
 A variant's payload can be a **record** instead of positional fields, when the
 pieces deserve names:
 
-```tes
+```devtype
 enum Event {
   Click { x: Int, y: Int },
   Key(Char),
@@ -67,7 +67,7 @@ enum Event {
 
 You construct a record-payload variant by passing the record to it:
 
-```tes
+```devtype
 let e = Click({ x: 10, y: 20 })
 ```
 
@@ -75,7 +75,7 @@ let e = Click({ x: 10, y: 20 })
 
 An enum can be generic. The classic example is a binary tree:
 
-```tes
+```devtype
 enum Tree<T> {
   Leaf,
   Node { value: T, left: Tree<T>, right: Tree<T> },
@@ -90,7 +90,7 @@ shape.
 The types you use for absence and failure are not built-in magic — they are
 ordinary enums from the standard library:
 
-```tes
+```devtype
 enum Option<T>    { Some(T), None }
 enum Result<T, E> { Ok(T), Err(E) }
 ```
@@ -103,7 +103,7 @@ handling is [chapter 9](./09-errors-as-values.md).
 You take an enum apart with `match`. It is an **expression** — it produces a
 value — and every arm must produce the same type:
 
-```tes
+```devtype
 export function area(s: Shape) -> Number {
   match s {
     Circle(r)    => 3.14159 * r * r,
@@ -133,7 +133,7 @@ proved the match covers every variant, so none is needed.
 
 If you leave out a variant, the program does not compile:
 
-```tes
+```devtype
 match s {
   Circle(r)  => 3.14159 * r * r,
   Rect(w, h) => w * h,
@@ -152,7 +152,7 @@ set:
 
 **Wildcard** `_` — matches anything, binds nothing:
 
-```tes
+```devtype
 match o {
   Some(_) => "present",
   None    => "absent",
@@ -161,7 +161,7 @@ match o {
 
 **Literal** — matches an exact value:
 
-```tes
+```devtype
 match n {
   0 => "zero",
   1 => "one",
@@ -174,7 +174,7 @@ match n {
 **Variant** — `Some(x)`, `Circle(r)`, with nested patterns inside the payload
 parentheses. A record-payload variant wraps a record pattern in those parens:
 
-```tes
+```devtype
 export function describe(e: Event) -> String {
   match e {
     Click({ x, y }) => `click ${intToString(x)},${intToString(y)}`,
@@ -187,7 +187,7 @@ export function describe(e: Event) -> String {
 **Record** `{ field, other: pat, .. }` — matches fields by name; `..` ignores
 the rest:
 
-```tes
+```devtype
 export function size<T>(t: Tree<T>) -> Int {
   match t {
     Leaf                     => 0,
@@ -199,7 +199,7 @@ export function size<T>(t: Tree<T>) -> Int {
 **Array** `[]`, `[x]`, `[x, ..]` — matches by length and position; `..` matches
 any remaining elements:
 
-```tes
+```devtype
 export function headLabel(xs: Array<Int>) -> String {
   match xs {
     []           => "empty",
@@ -227,7 +227,7 @@ function headLabel(xs) {
 A guard adds a `Bool` condition to an arm with `if`. The arm matches only when
 the pattern fits *and* the guard holds:
 
-```tes
+```devtype
 match xs {
   []           => "empty",
   [x] if x > 0 => "one positive",
@@ -244,7 +244,7 @@ the unguarded `[x, ..]` fallthrough.
 
 Patterns compose. You can match structure several levels deep in one arm:
 
-```tes
+```devtype
 match result {
   Ok(Some(x)) => x,
   Ok(None)    => 0,
@@ -259,12 +259,12 @@ twice or pull a value out only to inspect it again.
 
 - **An enum is a discriminated union, made honest.** The runtime shape —
   `{ tag: "Circle", _0: 2.0 }` — is exactly the tagged object you would design by
-  hand in TypeScript with a `type` union and a `tag` discriminant. The
+  hand in plain JavaScript with a discriminant `tag` field. The
   difference is that the compiler *guarantees* the tag is always present and
   always one of the known values.
 - **`match` is `switch`, with the safety net welded on.** A flat match is
-  literally a `switch (x.tag)`. But where TypeScript's exhaustiveness depends on
-  a `never`-typed `default` you have to remember to add, tes checks it for you
+  literally a `switch (x.tag)`. But instead of leaning on a `default` case you
+  have to remember to add, DevType proves exhaustiveness at compile time
   and rejects a match that misses a case — no ceremony, no escape hatch.
 - **`Option` replaces `T | null`, and `match` replaces the `?.`/`??` dance.**
   Instead of optional chaining that quietly short-circuits, you name both the

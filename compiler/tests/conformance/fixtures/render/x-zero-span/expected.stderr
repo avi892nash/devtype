@@ -1,5 +1,5 @@
 error[E-PARSE]: expected an expression after `=`
- --> input.tes:3:8
+ --> input.dt:3:8
   |
 3 | let x =
   |        ^ expected an expression here

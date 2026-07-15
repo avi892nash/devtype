@@ -2,7 +2,7 @@
 
 [← Back to the guide](../index.md)
 
-A tes program is built from immutable bindings and a small set of primitive
+A DevType program is built from immutable bindings and a small set of primitive
 types. Nothing is coerced, nothing is `null`, and every value has a type the
 compiler checked before it emitted a line of JavaScript. This chapter covers the
 ground floor: how you name values, the built-in types they can have, and the
@@ -12,7 +12,7 @@ rules that keep them honest.
 
 You introduce a value with `let`:
 
-```tes
+```devtype
 let count = 42
 let name = "Ada"
 let active = true
@@ -33,7 +33,7 @@ const active = true;
 
 ## The primitive types
 
-tes has six primitive types. Spelled exactly:
+DevType has six primitive types. Spelled exactly:
 
 | Type     | Literal forms            | Notes                                       |
 | -------- | ------------------------ | ------------------------------------------- |
@@ -56,7 +56,7 @@ next section exists.
 string." Arithmetic `+ - * / %` are numeric only, and both sides must be the
 *same* numeric type:
 
-```tes
+```devtype
 let a = 2 + 3        // Int + Int  -> Int
 let b = 2.0 + 3.0    // Number + Number -> Number
 // let c = 2 + 3.0   // does NOT compile: Int and Number do not mix
@@ -70,20 +70,20 @@ must be `Number` (`42.0 / 5.0`).
 When you genuinely need to cross between types, you say so with an explicit
 conversion. The prelude ships three:
 
-```tes
+```devtype
 let s = intToString(42)          // Int    -> String   ("42")
 let t = numberToString(3.14)     // Number -> String   ("3.14")
 let n = parseInt("42")           // String -> Option<Int>
 ```
 
 `parseInt` returns an `Option<Int>`, not an `Int` — a string like `"banana"`
-has no integer to give back, and tes refuses to paper over that with `NaN`.
+has no integer to give back, and DevType refuses to paper over that with `NaN`.
 More on `Option` in a moment.
 
 Here is a small module that puts the primitives and conversions together. It
 compiles clean:
 
-```tes
+```devtype
 module Demo.C1
 
 export function summary() -> String {
@@ -104,11 +104,11 @@ export function summary() -> String {
 
 ## Type annotations
 
-tes checks each declaration on its own, so it never needs to guess a type
+DevType checks each declaration on its own, so it never needs to guess a type
 from far away. Inside a function body, local `let` bindings usually don't need
 an annotation — the initializer's type is obvious and local:
 
-```tes
+```devtype
 let count = 42          // inferred Int
 let ratio = 3.5         // inferred Number
 ```
@@ -116,13 +116,13 @@ let ratio = 3.5         // inferred Number
 You may still annotate a local for documentation or to pin an ambiguous
 literal, using `name: Type`:
 
-```tes
+```devtype
 let ratio: Number = 3.5
 let initial: Char = 'A'
 ```
 
 Two places require an annotation, because they are boundaries the compiler
-commits to a `.tei` interface: function signatures (see
+commits to a `.dti` interface: function signatures (see
 [chapter 2](./02-functions.md)) and **module-scope** bindings.
 
 ## Module-scope bindings
@@ -131,7 +131,7 @@ The same `let` also declares top-level values. At module scope the rules
 tighten: the annotation is mandatory, and the left side must be a single name
 (no destructuring):
 
-```tes
+```devtype
 export let maxRetries: Int = 3
 ```
 
@@ -141,7 +141,7 @@ const maxRetries = 3;
 
 The annotation is required because a module-scope binding is part of the
 module's published surface — its type is written into the incremental interface
-file that lets tes recheck your program fast. The initializer must be pure:
+file that lets DevType recheck your program fast. The initializer must be pure:
 loading a module evaluates nothing observable.
 
 ## Immutability is the design, not a mode
@@ -149,7 +149,7 @@ loading a module evaluates nothing observable.
 Because bindings never change, "updating" a value means computing a new one.
 Shadowing lets you reuse a name for the next value without any mutation:
 
-```tes
+```devtype
 export function shadowing(x: Int) -> Int {
   let x = x + 1        // a NEW binding named x; the parameter is untouched
   let x = x * 2        // and another
@@ -171,7 +171,7 @@ change anything.
 There is no truthiness. `if` takes a `Bool` — not a number, not a string, not a
 possibly-`null` object — and it *produces a value*:
 
-```tes
+```devtype
 let label = if active { "on" } else { "off" }
 ```
 
@@ -181,11 +181,11 @@ const label = active ? "on" : "off";
 
 Both branches must have the same type. When you use an `if` for its value, the
 `else` is mandatory — a missing branch would leave the value undefined, which
-tes does not allow.
+DevType does not allow.
 
 ## Absence is a value: `Option`
 
-tes has no `null` and no `undefined`. A value that might be missing has type
+DevType has no `null` and no `undefined`. A value that might be missing has type
 `Option<T>`: it is either `Some(x)` or `None`, and the type system forces you to
 handle both. You have already met one: `parseInt` returns `Option<Int>` because
 parsing can fail.
@@ -198,24 +198,24 @@ is [chapter 9](./09-errors-as-values.md). For now, the point is only this:
 
 ## In JavaScript terms
 
-If you write JavaScript or TypeScript, most of this maps cleanly — with the
+If you write JavaScript, most of this maps cleanly — with the
 sharp edges filed off:
 
-- **`let` is `const`.** Every tes binding emits a JavaScript `const`. There is
+- **`let` is `const`.** Every DevType binding emits a JavaScript `const`. There is
   no `var`, no `let`-as-reassignment. Where you would reach for a mutable
   variable, you shadow or fold instead.
 - **`Int` and `Number` are both JS `number`** at runtime, but the compiler keeps
   them apart so `2 + 3.0` is a *compile* error, and `42 / 5` is `8` (integer
-  division) instead of `8.4`. TypeScript's single `number` can't make that
-  distinction.
+  division) instead of `8.4`. At runtime both are JavaScript's one `number`,
+  but only DevType tracks the distinction statically.
 - **No coercion, ever.** The infamous `1 + "1" === "11"` and `[] == false`
   simply don't typecheck. `+` is numbers only; there is a separate `++` for
   strings.
 - **No truthiness.** `if (x)` where `x` is a string or number is a type error.
   Conditions are `Bool` and nothing else, so `if ("")` and `if (0)` can't
   silently misfire.
-- **No `null`/`undefined`.** What TypeScript models with `T | null` or `T?`,
-  tes models with `Option<T>` — and unlike an optional chain, the compiler
+- **No `null`/`undefined`.** A value that might be missing has type
+  `Option<T>` — and unlike an optional chain, the compiler
   won't let you forget the empty case. `Unit` (`()`) is the "no meaningful
   value" type; it erases to `undefined` in the output, but you never write
   `undefined` yourself.

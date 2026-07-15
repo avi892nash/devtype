@@ -1,12 +1,12 @@
 # Generics
 
 A generic function or type is parameterized over one or more types you leave
-open until the call site. tes's generics are deliberately plain: type
+open until the call site. DevType's generics are deliberately plain: type
 parameters, optional trait bounds, and nothing that requires whole-program
 inference to check. Every function still carries a complete signature, so each
 declaration is checked on its own.
 
-```tes
+```devtype
 module Demo.Ch06b
 
 enum Pair<A, B> { MkPair(A, B) }
@@ -29,7 +29,7 @@ types.
 Wherever a type is expected, a **lowercase** identifier is a type variable and
 an **Uppercase** one is a concrete type or constructor:
 
-```tes
+```devtype
 function identity<T>(x: T) -> T = x
 
 function firstOr<T>(xs: Array<T>, fallback: T) -> T = match first(xs) {
@@ -48,7 +48,7 @@ specific named type". You do not write `let`-style type annotations for the body
 
 Enums and records take parameters the same way:
 
-```tes
+```devtype
 enum Tree<T> {
   Leaf,
   Node { value: T, left: Tree<T>, right: Tree<T> },
@@ -69,7 +69,7 @@ By default a type parameter is completely opaque: the body can pass a `T` around
 and store it, but cannot compare, show, or hash it, because nothing guarantees
 `T` supports those operations. A **bound** adds that guarantee:
 
-```tes
+```devtype
 import Std.Control (Show, show)
 
 function describe<T: Show>(x: T) -> String = `= ${show(x)}`
@@ -81,7 +81,7 @@ the call site, the compiler checks that the concrete type actually has one.
 
 Combine bounds with `+`:
 
-```tes
+```devtype
 module Demo.Ch06a
 
 import Std.Control (Eq, Show, show)
@@ -99,10 +99,10 @@ parameter lists the traits it must satisfy. The `a == b` here is backed by the
 
 At a call site where the concrete type is known, a bound resolves to the single
 coherent instance and disappears — the call is direct. But inside a generic body,
-`T` is still unknown, so the instance has to be *passed in*. tes threads it as
+`T` is still unknown, so the instance has to be *passed in*. DevType threads it as
 a hidden leading parameter, a **dictionary**:
 
-```tes
+```devtype
 function announce<T: Show>(x: T) -> String = `= ${show(x)}`
 
 function demo() -> String = announce(Spades)   // Spades : Suit, Show<Suit> exists
@@ -127,17 +127,17 @@ tree-shaking can prove which instances a program actually uses.
 ## Kinds are declared, not inferred
 
 Ordinary type parameters stand for *types* (kind `Type`). A few traits — like
-`Functor` and `Monad` — abstract over a *type constructor* instead. tes marks
+`Functor` and `Monad` — abstract over a *type constructor* instead. DevType marks
 that with a `_` hole in the parameter, and only in trait and impl heads:
 
-```tes
+```devtype
 trait Monad<M<_>> { ... }           // M is a constructor: Type -> Type
 impl<E> Monad<Result<_, E>> { ... } // fill the hole with a concrete ctor
 ```
 
 The hard boundary: **plain functions cannot be generic over a constructor.**
 
-```tes
+```devtype
 function traverse<M<_>>(...) -> ...   // SYNTAX ERROR
 ```
 
@@ -155,7 +155,7 @@ for the trait side and [Do-notation](./13-do-notation.md) for using `Monad`.
 Type parameters are a compile-time fiction: they erase completely. A generic
 function with no bounds is just a function:
 
-```tes
+```devtype
 function identity<T>(x: T) -> T = x
 ```
 
@@ -166,7 +166,7 @@ function identity(x) { return x; }
 The one thing that *does* survive is a bound, and it survives as a plain extra
 argument — the dictionary:
 
-```tes
+```devtype
 function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 ```
 
@@ -174,11 +174,11 @@ function describe<T: Show>(x: T) -> String = `= ${show(x)}`
 function describe($Show, x) { return `= ${$Show.show(x)}`; }
 ```
 
-If you come from TypeScript, the erasure is familiar — `<T>` vanishes at
-runtime there too. The difference is bounds. TypeScript's `<T extends Show>` is
-purely a compile-time check and leaves no runtime trace; tes's `<T: Show>`
-also leaves a runtime value — the instance object — because trait methods are
-resolved to *actual functions* that have to be handed to the body. You never
+The type parameter itself is erased — `<T>` vanishes at runtime. The bound is
+what carries weight. A purely structural bound would leave no runtime trace,
+but DevType's `<T: Show>` leaves a runtime value — the instance object — because
+trait methods are resolved to *actual functions* that have to be handed to the
+body. You never
 write that argument yourself: the compiler inserts it at the call site from the
 one coherent instance. There is no `class`, no `this`, no prototype chain
 involved — a dictionary is an object literal of functions, and a bounded generic

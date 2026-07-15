@@ -1,0 +1,16 @@
+[package]
+name = "devtype_playground"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "devtype_playground"
+path = "src/main.rs"
+
+[dependencies]
+devtype_base = { workspace = true }
+devtype_syntax = { workspace = true }
+devtype_check = { workspace = true }
+devtype_codegen = { workspace = true }
+serde_json = { workspace = true }

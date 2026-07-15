@@ -1,13 +1,13 @@
 # Operators and pipe
 
-tes has a small fixed set of built-in arithmetic and boolean operators, and a
+DevType has a small fixed set of built-in arithmetic and boolean operators, and a
 second set — comparison, concatenation, the pipe — that are ordinary **library
 functions** wearing operator syntax. The split matters: it means `==` does
 exactly what the `Eq` trait says, `++` does exactly what `Semigroup` says, and
 `|>` is not special compiler magic but a fixity declaration you could have
 written yourself.
 
-```tes
+```devtype
 module Demo.Ch07a
 
 import Std.Array (filter, fold, map)
@@ -24,12 +24,12 @@ function pipeline(xs: Array<Int>) -> Int =
 `+ - * / %` are the only truly built-in operators. They work on numbers and
 nothing else:
 
-```tes
+```devtype
 function area(w: Number, h: Number) -> Number = w * h
 function remainder(a: Int, b: Int) -> Int = a % b
 ```
 
-Two rules that follow from tes having no implicit coercion:
+Two rules that follow from DevType having no implicit coercion:
 
 - **No mixing.** `Int` combines with `Int`, `Number` with `Number`, never the
   two together. `1 + 2.0` does not compile — convert explicitly first. And
@@ -44,13 +44,13 @@ Two rules that follow from tes having no implicit coercion:
 
 The logical operators are words, not symbols:
 
-```tes
+```devtype
 function inRange(x: Int, lo: Int, hi: Int) -> Bool = x >= lo and x <= hi
 function outside(x: Int, lo: Int, hi: Int) -> Bool = not inRange(x, lo, hi)
 ```
 
 There is no `&&`, `||`, or `!` for booleans (`!` is the unwrap-or-panic postfix,
-[Errors as values](./09-errors-as-values.md)). Because tes has no
+[Errors as values](./09-errors-as-values.md)). Because DevType has no
 truthiness, both sides of `and`/`or` must be `Bool` — you cannot `and` a
 `String` or an `Option`.
 
@@ -69,7 +69,7 @@ So `a == b` means `eq(a, b)`, and `eq` comes from the one coherent `Eq<T>`
 instance for `a`'s type. For your own types you get that instance by
 [deriving](./05-traits-and-impls.md#derive-instances-the-compiler-writes) it:
 
-```tes
+```devtype
 type Point = { export x: Int, export y: Int }
 derive impl Eq<Point>       // now == works on Point
 ```
@@ -78,7 +78,7 @@ derive impl Eq<Point>       // now == works on Point
 means **`String` and `Array` only** — those are the types with a `Semigroup`
 instance:
 
-```tes
+```devtype
 function greet(name: String) -> String = "hi, " ++ name ++ "!"
 function join<T>(xs: Array<T>, ys: Array<T>) -> Array<T> = xs ++ ys
 ```
@@ -102,7 +102,7 @@ postfix          (?  !  (…)  .field  [i])
 
 So `or` binds loosest and postfix binds tightest. Two worked readings:
 
-```tes
+```devtype
 a + 1 == b * 2      // (a + 1) == (b * 2)   — arithmetic tighter than ==
 a == b and c == d   // (a == b) and (c == d) — and looser than ==
 ```
@@ -130,7 +130,7 @@ end in a comparison without parentheses.
 `==`, `!=`, and the four comparisons are declared `infix` — **non-associative**.
 You cannot chain them:
 
-```tes
+```devtype
 a == b == c    // E-OP-ASSOC — write it explicitly
 ```
 
@@ -142,7 +142,7 @@ There is no silent left-association. If you mean "all three equal", say so:
 
 At most one prefix operator (`-` or `not`) may apply to an operand:
 
-```tes
+```devtype
 -x          // fine
 not ready   // fine
 - -x        // parse error — parenthesize: -(-x)
@@ -154,7 +154,7 @@ not not p   // parse error — write: not (not p)
 An operator is an alias for a named binary function. Declare a fixity to give
 that function operator syntax:
 
-```tes
+```devtype
 module Demo.Ch07b
 
 function minInt(a: Int, b: Int) -> Int = if a < b { a } else { b }
@@ -185,7 +185,7 @@ Two hard limits:
 to splice its left operand into the right-hand call. Its declaration, in
 `Std.Function`:
 
-```tes
+```devtype
 function applyTo<A, B>(x: A, f: (A) -> B) -> B = f(x)
 
 export infixl 1 applyTo(_, ...) as |>
@@ -207,7 +207,7 @@ operator; the compiler splices directly.
 Worked, with the standard `Std.Array` functions whose first parameter is the
 array:
 
-```tes
+```devtype
 module Demo.Ch07a
 
 import Std.Array (filter, fold, map)
@@ -239,7 +239,7 @@ pipe.
 Built-in arithmetic and boolean operators map straight across, with `and`/`or`/
 `not` spelled out:
 
-| tes | JavaScript |
+| DevType | JavaScript |
 | --- | --- |
 | `a + b`, `a * b`, `a % b` | `a + b`, `a * b`, `a % b` |
 | `a and b` / `a or b` / `not a` | `a && b` / `a \|\| b` / `!a` |
@@ -248,7 +248,7 @@ The trait operators lower through their instance. On a **primitive**, `==`
 collapses to strict `===` (no coercion, ever); on a **nominal** type it calls the
 coherent `Eq` instance:
 
-| tes | JavaScript |
+| DevType | JavaScript |
 | --- | --- |
 | `a == b` (Int, String, …) | `a === b` |
 | `a == b` (nominal `Point`) | `Eq_Point.eq(a, b)` |
@@ -258,7 +258,7 @@ coherent `Eq` instance:
 The pipe **disappears entirely** — after reassociation it is a plain call, zero
 runtime cost:
 
-```tes
+```devtype
 xs |> fold(0, f)
 ```
 

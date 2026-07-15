@@ -4,7 +4,7 @@ A `for` comprehension builds an array. It is pure sugar for `map` — it compute
 new value for each element and collects the results. It executes nothing on its
 own.
 
-```tes
+```devtype
 let doubled = for n in xs { n * 2 }       // : Array<Int>
 ```
 
@@ -22,7 +22,7 @@ This is the point that trips up newcomers from imperative languages: iterating
 over effects does **not** run them. A `for` whose body is an `Effect<Unit>`
 produces an *array of effects* — descriptions, not actions:
 
-```tes
+```devtype
 let jobs = for n in xs { println(intToString(n)) }   // : Array<Effect<Unit>>
 ```
 
@@ -32,7 +32,7 @@ none of them, exactly as building any [`Effect`](./11-effects.md) runs nothing.
 To actually run them, you sequence the collection explicitly. Sequencing is
 ordinary library code, not a language feature:
 
-```tes
+```devtype
 import Std.Effect (sequenceAll)
 
 for n in xs { println(intToString(n)) }
@@ -45,7 +45,7 @@ in order. The fused map-and-sequence form is `traverseAll_ : (Array<A>, (A) ->
 Effect<Unit>) -> Effect<Unit>`, which applies a function to each element and runs
 the results in one pass:
 
-```tes
+```devtype
 import Std.Effect (traverseAll_)
 
 xs |> traverseAll_((n) => println(intToString(n)))   // Effect<Unit>
@@ -66,7 +66,7 @@ with lighter syntax.
 
 The surprise for JavaScript developers is that looping over side-effecting work
 does not perform it. In JavaScript, `xs.forEach((n) => console.log(n))` prints
-immediately. In tes, `for n in xs { println(...) }` builds an
+immediately. In DevType, `for n in xs { println(...) }` builds an
 `Array<Effect<Unit>>` and prints nothing until you sequence it and run it from
 [`main`](./11-effects.md). The effect stays a value until the edge of the
 program.

@@ -1,6 +1,6 @@
 {
   "code": "E-FFI-DEFAULT",
-  "message": "companion `export default` is rejected \u2014 foreign members are named and a `.tei` needs stable names",
+  "message": "companion `export default` is rejected \u2014 foreign members are named and a `.dti` needs stable names",
   "source": "input.ffi.js",
   "primary": {
     "start": 0,

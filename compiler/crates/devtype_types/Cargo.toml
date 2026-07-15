@@ -1,0 +1,13 @@
+[package]
+name = "devtype_types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+devtype_base = { workspace = true }
+devtype_syntax = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }

@@ -1,5 +1,5 @@
 error[E-FFI-BOUND]: foreign generic `T` may not carry the trait bound `Eq`
- --> input.tes:3:32
+ --> input.dt:3:32
   |
 3 | export foreign function member<T: Eq>(xs: Array<T>, x: T) -> Bool
   |                                ^^^^^

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// gen-platform-pkgs.mjs — stamp a per-platform npm package (@tes-lang/<key>)
+// gen-platform-pkgs.mjs — stamp a per-platform npm package (@devtype/<key>)
 // from the shared template and a freshly-built compiler binary.
 //
 // CI runs this once per matrix job (each job builds exactly one target), but it
@@ -9,13 +9,13 @@
 //   node scripts/release/gen-platform-pkgs.mjs \
 //     --platform <key> \
 //     --version <x.y.z> \
-//     --binary <path-to-built-tes[.exe]> \
+//     --binary <path-to-built-devtype[.exe]> \
 //     --out-dir <dir>            (default: npm/dist)
 //
 //   --platform  one of the SUPPORTED keys below
 //   --version   the version to stamp (must match the main package)
-//   --binary    path to the compiled `tes` (or `tes.exe`) executable
-//   --out-dir   root under which <@tes-lang/key>/ is written
+//   --binary    path to the compiled `devtype` (or `devtype.exe`) executable
+//   --out-dir   root under which <@devtype/key>/ is written
 
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, chmodSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -26,14 +26,14 @@ const REPO_ROOT = resolve(HERE, '..', '..');
 
 // The published platform matrix. `libc` is npm's platform-filter field (npm 10+)
 // and is only meaningful on Linux; darwin/win32 omit it. `binName` is the file
-// the wrapper resolves (`tes.exe` on Windows).
+// the wrapper resolves (`devtype.exe` on Windows).
 export const PLATFORMS = {
-  'darwin-arm64': { os: 'darwin', cpu: 'arm64', libc: null, binName: 'tes' },
-  'darwin-x64': { os: 'darwin', cpu: 'x64', libc: null, binName: 'tes' },
-  'linux-x64-gnu': { os: 'linux', cpu: 'x64', libc: 'glibc', binName: 'tes' },
-  'linux-arm64-gnu': { os: 'linux', cpu: 'arm64', libc: 'glibc', binName: 'tes' },
-  'linux-x64-musl': { os: 'linux', cpu: 'x64', libc: 'musl', binName: 'tes' },
-  'win32-x64': { os: 'win32', cpu: 'x64', libc: null, binName: 'tes.exe' },
+  'darwin-arm64': { os: 'darwin', cpu: 'arm64', libc: null, binName: 'devtype' },
+  'darwin-x64': { os: 'darwin', cpu: 'x64', libc: null, binName: 'devtype' },
+  'linux-x64-gnu': { os: 'linux', cpu: 'x64', libc: 'glibc', binName: 'devtype' },
+  'linux-arm64-gnu': { os: 'linux', cpu: 'arm64', libc: 'glibc', binName: 'devtype' },
+  'linux-x64-musl': { os: 'linux', cpu: 'x64', libc: 'musl', binName: 'devtype' },
+  'win32-x64': { os: 'win32', cpu: 'x64', libc: null, binName: 'devtype.exe' },
 };
 
 function parseArgs(argv) {
@@ -67,7 +67,7 @@ export function genPlatformPackage({ platform, version, binary, outDir }) {
 
   const pkg = {
     ...template,
-    name: `@tes-lang/${platform}`,
+    name: `@devtype/${platform}`,
     version,
     description: template.description.replace(/__PLATFORM__/g, platform),
     os: [meta.os],
@@ -76,7 +76,7 @@ export function genPlatformPackage({ platform, version, binary, outDir }) {
   };
   if (meta.libc) pkg.libc = [meta.libc];
 
-  const pkgDir = join(outDir, '@tes-lang', platform);
+  const pkgDir = join(outDir, '@devtype', platform);
   mkdirSync(pkgDir, { recursive: true });
 
   writeFileSync(join(pkgDir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
@@ -92,11 +92,11 @@ export function genPlatformPackage({ platform, version, binary, outDir }) {
 
   writeFileSync(
     join(pkgDir, 'README.md'),
-    `# @tes-lang/${platform}\n\n` +
-      `The \`tes\` compiler binary for \`${platform}\` (${meta.os}/${meta.cpu}` +
+    `# @devtype/${platform}\n\n` +
+      `The \`devtype\` compiler binary for \`${platform}\` (${meta.os}/${meta.cpu}` +
       (meta.libc ? `/${meta.libc}` : '') +
       `).\n\n` +
-      `This package is an implementation detail of [\`tes-lang\`](https://www.npmjs.com/package/tes-lang) ` +
+      `This package is an implementation detail of [\`devtype\`](https://www.npmjs.com/package/devtype) ` +
       `and is installed automatically as an optionalDependency. Do not depend on it directly.\n`
   );
 

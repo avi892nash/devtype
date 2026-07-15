@@ -1,10 +1,10 @@
 // Companion for Std.Prim — the irreducible runtime KERNEL (docs/compile-to-js.md,
 // docs/proposals/js-alignment-revision.md item 12). This is the ONLY runtime
-// infrastructure that has no tes-level implementation: the panic/raise error
+// infrastructure that has no DevType-level implementation: the panic/raise error
 // channels, their reified JS-failure value, and the normalization glue the
 // generated `throws` firewalls call.
 //
-// The `@tes/runtime` package is gone: every OTHER runtime helper lives in the
+// The `@devtype/runtime` package is gone: every OTHER runtime helper lives in the
 // std module that owns it (Some/Ok/Err emitted inline, `println` in
 // Std.Console, `parseInt`/`intToString`/`numberToString` in Std.Number, `okOr`
 // in Std.Option, promise/effect combinators in Std.Promise/Std.Effect, …) and
@@ -34,39 +34,40 @@ export class JsError {
 }
 
 /**
- * `TesPanic` — the `!` channel: an unrecoverable crash. It is NEVER caught
+ * `DevTypePanic` — the `!` channel: an unrecoverable crash. It is NEVER caught
  * by a `try` fence or a firewall; every generated catch re-throws it first.
  */
-export class TesPanic extends Error {
+export class DevTypePanic extends Error {
   constructor(value) {
-    super(typeof value === "string" ? value : "tes panic");
-    this.name = "TesPanic";
+    super(typeof value === "string" ? value : "DevType panic");
+    this.name = "DevTypePanic";
     this.value = value;
   }
 }
 
 /**
- * `TesRaise` — the typed `throws E` channel in flight. Carries the error
+ * `DevTypeRaise` — the typed `throws E` channel in flight. Carries the error
  * value (`JsError` at the FFI boundary); `try` discharges it to `Err(value)`.
  */
-export class TesRaise extends Error {
+export class DevTypeRaise extends Error {
   constructor(value) {
-    super("tes raise");
-    this.name = "TesRaise";
+    super("DevType raise");
+    this.name = "DevTypeRaise";
     this.value = value;
   }
 }
 
 /**
- * `TesTrustError` — a `TesPanic` subclass raised by `--dev` firewalls when
+ * `DevTypeTrustError` — a `DevTypePanic` subclass raised by `--dev` firewalls when
  * an infallible binding throws/rejects (a boundary-contract violation, not an
- * `Err`). The shallow boundary validation is M8; the dev firewall wrapper
- * `$ffi` below ships as identity-passthrough until then.
+ * `Err`). The `$ffi` wrapper below already implements the throw-conversion half
+ * (try/catch → `DevTypeTrustError`), but codegen does not emit calls to it yet, and
+ * the witness-driven shallow shape validation is still unimplemented.
  */
-export class TesTrustError extends TesPanic {
+export class DevTypeTrustError extends DevTypePanic {
   constructor(message, cause) {
     super(message);
-    this.name = "TesTrustError";
+    this.name = "DevTypeTrustError";
     this.cause = cause;
   }
 }
@@ -74,13 +75,13 @@ export class TesTrustError extends TesPanic {
 /**
  * `normalizeRaise(e)` — the shared glue for a `throws JsError` binding. Re-throw
  * a panic or an already-typed raise UNTOUCHED (never re-wrap); otherwise wrap
- * the raw JS failure into the typed channel `TesRaise(JsError)`. Total
+ * the raw JS failure into the typed channel `DevTypeRaise(JsError)`. Total
  * stringification (`safeShow`) means an evil `toString` cannot throw inside the
  * catch (docs/compile-to-js.md §"Foreign members").
  */
 export function normalizeRaise(e) {
-  if (e instanceof TesPanic || e instanceof TesRaise) throw e;
-  throw new TesRaise(new JsError(safeShow(e)));
+  if (e instanceof DevTypePanic || e instanceof DevTypeRaise) throw e;
+  throw new DevTypeRaise(new JsError(safeShow(e)));
 }
 
 /**
@@ -88,7 +89,7 @@ export function normalizeRaise(e) {
  * return `Err(JsError)` (the effect run reifies the failure to data).
  */
 export function reifyJsError(e) {
-  if (e instanceof TesPanic) throw e;
+  if (e instanceof DevTypePanic) throw e;
   return { tag: "Err", _0: new JsError(safeShow(e)) };
 }
 
@@ -100,33 +101,36 @@ export const toJsError = (e) => (e instanceof JsError ? e : new JsError(safeShow
 
 /** `panic(msg)` — raise the `!` crash channel with a string message. */
 export function panic(msg) {
-  throw new TesPanic(msg);
+  throw new DevTypePanic(msg);
 }
 
 // ---------------------------------------------------------------------------
-// Dev-mode FFI firewall (docs/foreign-functions.md §7). The SHALLOW boundary
-// validation is M8 work; these ship as identity-passthrough wrappers so a
-// `--dev` emit resolves its imports and behaves like release. Kept in the
-// kernel companion because `TesTrustError` extends `TesPanic` and shares
-// its identity. Tree-shaken away in release builds.
+// Dev-mode FFI firewall (docs/foreign-functions.md §7). `$ffi` wraps a binding
+// in try/catch, converting an undeclared throw into `DevTypeTrustError`; the
+// witnesses are inert shape descriptors — the SHALLOW validation they describe
+// is not implemented, and codegen does not emit `$ffi` calls yet (every build
+// binds foreign exports directly today). Kept in the kernel companion because
+// `DevTypeTrustError` extends `DevTypePanic` and shares its identity. Tree-shaken away
+// in release builds.
 // ---------------------------------------------------------------------------
 
-/** Type witnesses are shape descriptors; M8 makes them assert. */
+/** Type witnesses are inert shape descriptors; a future dev-mode makes them assert. */
 export const $num = { kind: "num" };
 export const $str = { kind: "str" };
 export const $recordOf = (...fields) => ({ kind: "record", fields });
 
 /**
  * `$ffi(name, fn, retWitness, argWitnesses)` — wrap a NON-Except foreign import
- * so an undeclared throw becomes a `TesTrustError` (a `TesPanic` subclass).
- * M8 adds the shallow argument/return validation the witnesses describe.
+ * so an undeclared throw becomes a `DevTypeTrustError` (a `DevTypePanic` subclass).
+ * The shallow argument/return validation the witnesses describe is a future
+ * dev-mode addition; today the witness parameters are unused.
  */
 export const $ffi = (name, fn, _ret, _args) => (...xs) => {
   try {
     return fn(...xs);
   } catch (e) {
-    if (e instanceof TesPanic) throw e;
-    throw new TesTrustError(
+    if (e instanceof DevTypePanic) throw e;
+    throw new DevTypeTrustError(
       `foreign binding '${name}' is declared infallible but threw; declare 'throws JsError'`,
       e
     );

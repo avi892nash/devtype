@@ -1,7 +1,7 @@
 {
   "code": "E-PARSE",
   "message": "expected an expression after `=`",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": { "start": 24, "end": 24 },
   "labels": [
     { "start": 24, "end": 24, "message": "expected an expression here" }

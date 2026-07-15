@@ -1,7 +1,7 @@
 {
   "code": "E-FFI-EXCEPT-SHAPE",
   "message": "a foreign `throws` fixes its error component to `JsError`",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": {
     "start": 121,
     "end": 130

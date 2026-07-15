@@ -4,4 +4,4 @@ error[E-FFI-TLA]: top-level `await` in a companion makes the whole chunk async a
 1 | const cfg = await loadConfig();
   |             ^^^^^
   |
-  = note: top-level await is not covered by the `ffi.allowUnsafeTopLevel` opt-out — Tes modules cannot have it, and companions cannot either
+  = note: top-level await is not covered by the `ffi.allowUnsafeTopLevel` opt-out — DevType modules cannot have it, and companions cannot either

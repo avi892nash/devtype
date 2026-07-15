@@ -1,8 +1,8 @@
 # Standard library reference
 
 Every standard-library module and its public surface. Signatures are given in
-tes. Types written `type X<…>` marked *(foreign)* are opaque — backed by a
-companion, with no constructors or field access in tes.
+DevType. Types written `type X<…>` marked *(foreign)* are opaque — backed by a
+companion, with no constructors or field access in DevType.
 
 [← back to the docs index](../index.md)
 
@@ -27,7 +27,7 @@ Everything else is imported explicitly, e.g. `import Std.Array (first, fold)`.
 The immutable, homogeneous sequence. Backed by JS arrays; every operation
 returns a fresh value.
 
-```tes
+```devtype
 type Array<T>                                                 // (foreign)
 
 function first<T>(xs: Array<T>) -> Option<T>
@@ -43,7 +43,7 @@ impl<A> Semigroup<Array<A>>              // backs `++` on arrays (unconditional)
 
 ## `Std.Console`
 
-```tes
+```devtype
 function println(s: String) -> Effect<Unit>
 ```
 
@@ -52,7 +52,7 @@ function println(s: String) -> Effect<Unit>
 The core traits, the operator fixities, and the four compiler-known `Monad`
 instances.
 
-```tes
+```devtype
 enum Ordering { Less, Equal, Greater }
 
 trait Eq<T>        { function eq(self: T, other: T) -> Bool }
@@ -94,7 +94,7 @@ so no user module can re-implement them (coherence + the orphan rule seal them).
 
 ## `Std.Effect`
 
-```tes
+```devtype
 type Effect<T>                                                // (foreign)
 
 function run<T>(e: Effect<T>) -> T
@@ -110,13 +110,13 @@ function traverseAll_<A>(xs: Array<A>, f: (A) -> Effect<Unit>) -> Effect<Unit>
 
 ## `Std.Except`
 
-```tes
+```devtype
 type Except<T> = Result<T, JsError>
 ```
 
 ## `Std.Exception`
 
-```tes
+```devtype
 function throw<E, A>(e: E) -> A throws E
 ```
 
@@ -125,7 +125,7 @@ Legal only inside a matching `throws E` colored context. See
 
 ## `Std.Function`
 
-```tes
+```devtype
 function applyTo<A, B>(x: A, f: (A) -> B) -> B
 infixl 1 applyTo(_, ...) as |>
 ```
@@ -134,7 +134,7 @@ infixl 1 applyTo(_, ...) as |>
 
 ## `Std.Import`
 
-```tes
+```devtype
 enum ImportError { Fetch(JsError), Timeout }
 ```
 
@@ -143,7 +143,7 @@ declared here. See [code splitting](../guide/17-code-splitting.md).
 
 ## `Std.Json`
 
-```tes
+```devtype
 type Json                                                     // (foreign)
 
 function stringify(j: Json) -> String
@@ -160,7 +160,7 @@ straight-line codecs.
 
 The typed `import.meta` analog (no ambient global).
 
-```tes
+```devtype
 enum ModuleEnv { Browser, Node }
 type ModuleMeta = { url: String, env: ModuleEnv }
 let meta: ModuleMeta                                          // (foreign)
@@ -168,7 +168,7 @@ let meta: ModuleMeta                                          // (foreign)
 
 ## `Std.Number`
 
-```tes
+```devtype
 function parseInt(s: String) -> Option<Int>      // absence is typed, never NaN
 function intToString(n: Int) -> String
 function numberToString(n: Number) -> String
@@ -176,7 +176,7 @@ function numberToString(n: Number) -> String
 
 ## `Std.Option`
 
-```tes
+```devtype
 enum Option<T> { Some(T), None }
 
 function map<A, B>(self: Option<A>, f: (A) -> B) -> Option<B>
@@ -195,9 +195,9 @@ The irreducible runtime kernel. You almost never touch it directly; it exists
 for its companion (the panic/raise channels used by generated `try`/`catch`
 fences and the FFI firewall).
 
-```tes
-type TesRaise                                               // (foreign)
-type TesPanic                                               // (foreign)
+```devtype
+type DevTypeRaise                                               // (foreign)
+type DevTypePanic                                               // (foreign)
 function normalizeRaise<A>(e: A) -> A
 ```
 
@@ -205,7 +205,7 @@ function normalizeRaise<A>(e: A) -> A
 
 Cold, native Promises.
 
-```tes
+```devtype
 type Promise<T>                                               // (foreign)
 
 function run(m: Promise<Unit>) -> Effect<Unit>       // fire from an Effect context
@@ -220,7 +220,7 @@ function promiseBind<A, B>(self: Promise<A>, f: (A) -> Promise<B>) -> Promise<B>
 The only source of mutation. Every operation returns an `Effect`, so a `Ref`
 cannot be used from a pure function.
 
-```tes
+```devtype
 type Ref<T>                                                   // (foreign)
 
 function new<T>(value: T) -> Effect<Ref<T>>
@@ -231,7 +231,7 @@ function modify<T>(r: Ref<T>, f: (T) -> T) -> Effect<Unit>
 
 ## `Std.Result`
 
-```tes
+```devtype
 enum Result<T, E> { Ok(T), Err(E) }
 
 function map<A, B, E>(self: Result<A, E>, f: (A) -> B) -> Result<B, E>
@@ -246,7 +246,7 @@ impl<A: Eq, E: Eq> Eq<Result<A, E>>
 
 ## `Std.String`
 
-```tes
+```devtype
 function isEmpty(s: String) -> Bool
 function length(s: String) -> Int
 function concat(a: String, b: String) -> String
@@ -263,7 +263,7 @@ lowers to native `+`.
 The sanctioned crossing for data of unknown shape (parsed JSON, foreign
 payloads): values arrive opaque and are narrowed by decoders.
 
-```tes
+```devtype
 type Unknown                                                  // (foreign)
 type DecodeError = { message: String }
 
@@ -277,4 +277,4 @@ function field(u: Unknown, name: String) -> Unknown
 
 `JsError` is the built-in error carrier used by the `throws JsError` coloring
 and the FFI firewall. Construct one with `JsError("message")`; it is what a JS
-exception becomes when it crosses into tes. See [FFI](../guide/16-ffi.md).
+exception becomes when it crosses into DevType. See [FFI](../guide/16-ffi.md).

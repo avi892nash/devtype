@@ -1,8 +1,8 @@
-// Generated from module Showcase by tes.
+// Generated from module Showcase by DevType.
 import { println } from "./std/console.js";
 import { intToString, numberToString, parseInt } from "./std/number.js";
 import { okOr } from "./std/option.js";
-import { JsError, TesRaise, normalizeRaise } from "./std/prim.ffi.js";
+import { JsError, DevTypeRaise, normalizeRaise } from "./std/prim.ffi.js";
 import { jsonParse as __ffi_jsonParse, fetchRemote as __ffi_fetchRemote } from "./Showcase.ffi.js";
 import { first, fold } from "./std/array.js";
 import { Ref } from "./std/ref.js";
@@ -62,7 +62,7 @@ function decodeUser(raw) {
   try {
     return { tag: "Ok", _0: jsonParse(raw) };
   } catch (_r0) {
-    if (!(_r0 instanceof TesRaise)) throw _r0;
+    if (!(_r0 instanceof DevTypeRaise)) throw _r0;
     const e = _r0.value;
     return { tag: "Err", _0: e };
   }

@@ -1,0 +1,9 @@
+[package]
+name = "devtype_ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+devtype_base = { workspace = true }
+blake3 = { workspace = true }

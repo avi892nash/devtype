@@ -1,8 +1,8 @@
 error[E-FFI-MISSING]: foreign member `currentPosition` has no implementation in companion file
-  --> examples/ffi/Geo.tes:25:33
+  --> examples/ffi/Geo.dt:25:29
    |
 25 | export foreign async function currentPosition(timeoutMs: Int) -> Coords throws JsError
-   |                                 ^^^^^^^^^^^^^^^ declared here
+   |                             ^^^^^^^^^^^^^^^ declared here
    |
    = note: expected export `currentPosition` in Geo.ffi.js
    = help: add `export function currentPosition(...) { ... }` to the companion

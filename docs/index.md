@@ -1,30 +1,29 @@
-# tes
+# DevType
 
-tes is a statically-typed language that compiles to readable JavaScript.
+DevType is a statically-typed language that compiles to readable JavaScript.
 
 It is built around one thesis: you should not have to choose between a sound
 type system, a fast compiler, honest error handling, and JavaScript output you
-can actually read. tes takes one proven idea from each of four languages and
-keeps them all at once:
+can actually read. DevType keeps all four at once:
 
-- **PureScript-grade soundness** — no `null`, no `undefined`, no truthiness, no
+- **Sound static typing** — no `null`, no `undefined`, no truthiness, no
   implicit coercion. Absence is `Option`, failure is `Result`, and the only way
   to crash is the explicit `!`.
-- **TypeScript-grade compile speed** — every declaration is checked against
+- **Fast, per-declaration compilation** — every declaration is checked against
   mandatory boundary signatures, so checking is per-declaration, parallel, and
   incremental. There is no whole-program inference and no type-level computation
   to slow down.
-- **Rust-grade error handling** — `Result` and `?` for failure-as-data, typed
+- **Honest error handling** — `Result` and `?` for failure-as-data, typed
   `throws` exceptions for pipelines that should interrupt, pattern matching with
   exhaustiveness checking, and coherent traits.
-- **Readable output** — the JavaScript tes emits is the JavaScript you would
+- **Readable output** — the JavaScript DevType emits is the JavaScript you would
   have written by hand: plain functions, tagged objects, native `async`/`await`,
   no runtime framework, no wrapper zoo, and no bind chains for the monads that
   matter.
 
 ## A taste
 
-```tes
+```devtype
 module Store
 
 import Std.Array (first, fold)
@@ -88,11 +87,11 @@ That module compiles to plain ESM — tagged objects for the enum, a direct
 - **Reference** — the precise, look-it-up material:
   - [Syntax](reference/syntax.md) — keywords, operators, precedence, literals
   - [Standard library](reference/std.md) — every module and export
-  - [`tes.json` config](reference/config.md)
+  - [`devtype.json` config](reference/config.md)
   - [CLI](reference/cli.md) — commands, flags, exit codes
   - [Diagnostics](reference/errors.md) — every error and warning code
-  - [JS output](reference/js-output.md) — tes → JavaScript, construct by construct
-  - [Interface files (`.tei`)](reference/interfaces.md) — incremental compilation
+  - [JS output](reference/js-output.md) — DevType → JavaScript, construct by construct
+  - [Interface files (`.dti`)](reference/interfaces.md) — incremental compilation
   - [Bundling](reference/bundling.md) — chunks, hashing, the manifest, the loader
   - [Releasing](reference/releasing.md) — the npm distribution pipeline (tag → CI → publish)
 - **Internals** — [compiler architecture](internals/architecture.md).
@@ -102,7 +101,7 @@ That module compiles to plain ESM — tagged objects for the enum, a direct
 
 ## The standing invariants
 
-Every part of tes preserves these, and every design decision was checked
+Every part of DevType preserves these, and every design decision was checked
 against them:
 
 - Per-declaration checking with mandatory boundary signatures — no
@@ -114,4 +113,4 @@ against them:
   channel.
 - Effects are values (`Effect<T>`), run explicitly.
 - Tree-shaking is a theorem: a module's top level only binds names.
-- `.tei` interface files give always-on incremental checking.
+- `.dti` interface files give always-on incremental checking.

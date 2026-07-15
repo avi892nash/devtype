@@ -1,16 +1,16 @@
 {
-  "name": "@tes-lang/__PLATFORM__",
+  "name": "@devtype/__PLATFORM__",
   "version": "0.0.0",
-  "description": "The tes compiler binary for __PLATFORM__. Installed automatically as an optionalDependency of `tes-lang`; do not depend on it directly.",
+  "description": "The DevType compiler binary for __PLATFORM__. Installed automatically as an optionalDependency of `devtype`; do not depend on it directly.",
   "keywords": [
-    "tes",
+    "devtype",
     "compiler",
     "binary"
   ],
-  "homepage": "https://github.com/tes-lang/tes#readme",
+  "homepage": "https://github.com/devtype/devtype#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tes-lang/tes.git",
+    "url": "git+https://github.com/devtype/devtype.git",
     "directory": "npm/platform-template"
   },
   "license": "MIT",

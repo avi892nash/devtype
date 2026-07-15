@@ -11,7 +11,7 @@
     "an accidentally-exported helper ships in the chunk and defeats member-level shaking"
   ],
   "helps": [
-    "un-export it, or add a matching `foreign` declaration to Geo.tes",
-    "set `ffi.extraExports` to `\"error\"` in tes.json to make this fail CI"
+    "un-export it, or add a matching `foreign` declaration to Geo.dt",
+    "set `ffi.extraExports` to `\"error\"` in devtype.json to make this fail CI"
   ]
 }

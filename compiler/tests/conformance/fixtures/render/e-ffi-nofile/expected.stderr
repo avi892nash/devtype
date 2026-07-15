@@ -1,5 +1,5 @@
 error[E-FFI-NOFILE]: `App.Clock` declares `foreign` members but has no companion file `Clock.ffi.js`
- --> input.tes:3:25
+ --> input.dt:3:25
   |
 3 | export foreign function now() -> Int
   |                         ^^^

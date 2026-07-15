@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // version.mjs — the single source of truth for the release version.
 //
-// Bumps the version consistently across EVERY artifact so `tes --version`, the
+// Bumps the version consistently across EVERY artifact so `devtype --version`, the
 // npm packages, and the VS Code extension never drift:
-//   - compiler/Cargo.toml           [workspace.package] version  (→ CARGO_PKG_VERSION → `tes --version`)
+//   - compiler/Cargo.toml           [workspace.package] version  (→ CARGO_PKG_VERSION → `devtype --version`)
 //   - compiler/Cargo.lock           the workspace crates' pinned versions
-//   - npm/tes-lang/package.json      version + the @tes-lang/* optionalDependencies pins
+//   - npm/devtype/package.json      version + the @devtype/* optionalDependencies pins
 //   - npm/platform-template/package.json  version (the gen script overrides per-build, kept in sync anyway)
-//   - editors/vscode-tes/package.json     version
+//   - editors/vscode-devtype/package.json     version
 //
 // Refuses to run on a dirty git tree so a bump is always a single, reviewable
 // commit.
@@ -27,21 +27,21 @@ const REPO_ROOT = resolve(HERE, '..', '..');
 
 const CARGO_TOML = join(REPO_ROOT, 'compiler', 'Cargo.toml');
 const CARGO_LOCK = join(REPO_ROOT, 'compiler', 'Cargo.lock');
-const MAIN_PKG = join(REPO_ROOT, 'npm', 'tes-lang', 'package.json');
+const MAIN_PKG = join(REPO_ROOT, 'npm', 'devtype', 'package.json');
 const PLATFORM_TEMPLATE = join(REPO_ROOT, 'npm', 'platform-template', 'package.json');
-const EXTENSION_PKG = join(REPO_ROOT, 'editors', 'vscode-tes', 'package.json');
+const EXTENSION_PKG = join(REPO_ROOT, 'editors', 'vscode-devtype', 'package.json');
 
 // The workspace crates whose Cargo.lock version pins move with the bump.
 const WORKSPACE_CRATES = [
-  'tes_base',
-  'tes_syntax',
-  'tes_types',
-  'tes_check',
-  'tes_ffi',
-  'tes_codegen',
-  'tes_bundle',
-  'tes_cli',
-  'tes_playground',
+  'devtype_base',
+  'devtype_syntax',
+  'devtype_types',
+  'devtype_check',
+  'devtype_ffi',
+  'devtype_codegen',
+  'devtype_bundle',
+  'devtype_cli',
+  'devtype_playground',
 ];
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -106,7 +106,7 @@ function bump(version) {
     pkg.version = version;
     if (pkg.optionalDependencies) {
       for (const dep of Object.keys(pkg.optionalDependencies)) {
-        if (dep.startsWith('@tes-lang/')) pkg.optionalDependencies[dep] = version;
+        if (dep.startsWith('@devtype/')) pkg.optionalDependencies[dep] = version;
       }
     }
   });
@@ -149,9 +149,9 @@ function main() {
   process.stdout.write(
     `bumped to ${version}:\n` +
       `  compiler/Cargo.toml, compiler/Cargo.lock\n` +
-      `  npm/tes-lang/package.json (+ @tes-lang/* pins)\n` +
+      `  npm/devtype/package.json (+ @devtype/* pins)\n` +
       `  npm/platform-template/package.json\n` +
-      `  editors/vscode-tes/package.json\n`
+      `  editors/vscode-devtype/package.json\n`
   );
 }
 

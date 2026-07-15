@@ -77,21 +77,21 @@ jobs:
       - name: Build (native)
         if: matrix.cross == false
         working-directory: compiler
-        run: cargo build --release -p tes_cli --target ${{ matrix.target }}
+        run: cargo build --release -p devtype_cli --target ${{ matrix.target }}
 
       - name: Build (cross)
         if: matrix.cross == true
         working-directory: compiler
-        run: cross build --release -p tes_cli --target ${{ matrix.target }}
+        run: cross build --release -p devtype_cli --target ${{ matrix.target }}
 
       - name: Resolve binary path
         id: bin
         shell: bash
         run: |
           if [ "${{ matrix.platform }}" = "win32-x64" ]; then
-            echo "path=compiler/target/${{ matrix.target }}/release/tes.exe" >> "$GITHUB_OUTPUT"
+            echo "path=compiler/target/${{ matrix.target }}/release/devtype.exe" >> "$GITHUB_OUTPUT"
           else
-            echo "path=compiler/target/${{ matrix.target }}/release/tes" >> "$GITHUB_OUTPUT"
+            echo "path=compiler/target/${{ matrix.target }}/release/devtype" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Stamp platform package
@@ -107,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pkg-${{ matrix.platform }}
-          path: npm/dist/@tes-lang/${{ matrix.platform }}
+          path: npm/dist/@devtype/${{ matrix.platform }}
           if-no-files-found: error
 
   # ── 2. Publish all platform packages, then the main package ──
@@ -132,16 +132,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: pkg-*
-          path: npm/dist/@tes-lang
+          path: npm/dist/@devtype
           merge-multiple: false
 
       # download-artifact nests each under its artifact name; flatten to
-      # npm/dist/@tes-lang/<platform>.
+      # npm/dist/@devtype/<platform>.
       - name: Flatten artifact layout
         shell: bash
         run: |
           set -euo pipefail
-          cd npm/dist/@tes-lang
+          cd npm/dist/@devtype
           for d in pkg-*; do
             plat="${d#pkg-}"
             mv "$d" "$plat"
@@ -156,7 +156,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for dir in npm/dist/@tes-lang/*/; do
+          for dir in npm/dist/@devtype/*/; do
             echo "publishing $dir"
             npm publish --provenance --access public "$dir"
           done
@@ -168,9 +168,9 @@ jobs:
         run: |
           set -euo pipefail
           # Ship the std library inside the main package.
-          rm -rf npm/tes-lang/std
-          cp -R compiler/std npm/tes-lang/std
-          npm publish --provenance --access public npm/tes-lang
+          rm -rf npm/devtype/std
+          cp -R compiler/std npm/devtype/std
+          npm publish --provenance --access public npm/devtype
 
   # ── 3. Package the VS Code extension and attach the .vsix to the release ──
   vscode-extension:
@@ -190,20 +190,20 @@ jobs:
         run: npm install -g @vscode/vsce
 
       - name: Package extension
-        working-directory: editors/vscode-tes
-        run: vsce package --out ../../tes-vscode.vsix
+        working-directory: editors/vscode-devtype
+        run: vsce package --out ../../devtype-vscode.vsix
 
       - name: Attach .vsix to the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: tes-vscode.vsix
+          files: devtype-vscode.vsix
 
       # Marketplace publish is a MANUAL step by default (see
       # docs/reference/releasing.md). Enable it by setting the VSCE_PAT secret;
       # the job below no-ops when the secret is absent.
       - name: Publish to VS Code Marketplace (optional)
         if: env.HAS_VSCE_PAT == 'true'
-        working-directory: editors/vscode-tes
+        working-directory: editors/vscode-devtype
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: vsce publish --packagePath ../../tes-vscode.vsix
+        run: vsce publish --packagePath ../../devtype-vscode.vsix

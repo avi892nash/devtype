@@ -1,7 +1,7 @@
 # Syntax reference
 
 Terse, authoritative surface reference. The normative grammar is
-[`grammar/tes.ebnf`](../../grammar/tes.ebnf); this page tabulates it. For
+[`grammar/devtype.ebnf`](../../grammar/devtype.ebnf); this page tabulates it. For
 prose and worked examples, follow the per-topic links into the
 [guide](../guide/01-values-and-types.md). Design history lives in
 [`DECISIONS.md`](../DECISIONS.md), never in this page.
@@ -10,7 +10,7 @@ prose and worked examples, follow the per-topic links into the
 - Emitted JS shapes: [`./js-output.md`](./js-output.md)
 - Std surface: [`./std.md`](./std.md)
 
-A `.tes` file is one module (`Module = "module" ModulePath Newline+ Import*
+A `.dt` file is one module (`Module = "module" ModulePath Newline+ Import*
 Declaration*`) plus any nested module blocks. There are no top-level statements,
 so loading a module binds names and evaluates nothing.
 
@@ -34,7 +34,7 @@ elsewhere: `from` (in `export … from P`), `with` (in `import … with { … }`
 `pure` is additionally legal as a *method name* in trait/impl declaration
 position only (so `Monad` can name its injection `pure`); it never parses as a
 postfix `.pure`. A backend identifier that collides with a JS reserved word is
-`$`-suffixed on emit (`class` → `class$`); source and `.tei` names are
+`$`-suffixed on emit (`class` → `class$`); source and `.dti` names are
 untouched.
 
 ## Identifiers and case
@@ -70,7 +70,7 @@ A lowercase identifier in type position is a type variable (`function id(x: a)
 
 ## Comments
 
-```tes
+```devtype
 // line comment — runs to end of line
 /* block comment /* nests */ still open */
 ```
@@ -80,13 +80,13 @@ Comments win over operator munch: `//` and `/*` begin a comment even mid-run, so
 
 ## Newlines, continuation, trailing commas
 
-tes is **newline-significant** at statement/declaration level; there are no
+DevType is **newline-significant** at statement/declaration level; there are no
 semicolons. Indentation is not significant — braces delimit blocks.
 
 **Line-continuation rule.** An expression continues onto a new line **only**
 when the new line begins with a *user* `OpSym` (pipeline style):
 
-```tes
+```devtype
 xs
   |> filter(isEven)
   |> fold(0, add)
@@ -131,7 +131,7 @@ Operators are library aliases, not grammar. `FixityDecl = ("infixl" \|
 "infixr" \| "infix") IntLit FixityTarget "as" OpSym`. The `IntLit` is the
 precedence, parse-enforced to 0–9.
 
-```tes
+```devtype
 export infix  4 eq       as ==          // plain alias: a == b → eq(a, b)
 export infixr 6 append   as ++
 export infixl 1 applyTo(_, ...) as |>   // hole-marker: see below
@@ -145,7 +145,7 @@ Two forms:
   operand lands. When the right operand is a call `f(x, y)`, the left splices as
   its first argument — `a |> f(x, y)` → `f(a, x, y)`; when the right operand is
   *not* a call, the splice is unary — `a |> f` → `f(a)`. The named target
-  (`applyTo`) is nominal only (signature, `.tei`, docs); **no** call to it is
+  (`applyTo`) is nominal only (signature, `.dti`, docs); **no** call to it is
   emitted. This is general machinery — any operator may use it; the compiler has
   no per-`DefId` special case.
 
@@ -212,7 +212,7 @@ derived from the trait/head type). See [modules](../guide/15-modules.md).
 
 ### Functions
 
-```tes
+```devtype
 function area(w: Number, h: Number) -> Number { w * h }   // block body
 function double(x: Int) -> Int = x * 2                     // = expr body
 async function fetch(id: Int) -> User { ... }
@@ -230,7 +230,7 @@ error. See [functions](../guide/02-functions.md),
 
 ### Records, enums, tuples, arrays
 
-```tes
+```devtype
 type Point = { x: Number, y: Number }              // closed record type
 enum Shape { Circle(Number), Rect(Number, Number), Named { label: String } }
 enum Tree<T> { Leaf, Node { value: T, left: Tree<T>, right: Tree<T> } }
@@ -240,7 +240,7 @@ Records are **closed** — no row tail. Construction with a named type opens the
 brace on the **same line** as the type name and is **not** allowed in an
 `if`/`match`/`for` header (parenthesize there):
 
-```tes
+```devtype
 let u = User { id: 1, name, email: None }   // { name } = { name: name }
 let v = { ..u, name: "grace" }              // functional update: one spread, leading only
 let p = (1, "one")                          // tuple, arity ≥ 2, no trailing comma
@@ -258,7 +258,7 @@ function is called with ordinary `()`). See
 
 ### Traits, impls, derive
 
-```tes
+```devtype
 trait Show<T> { function show(self: T) -> String }
 impl Show<Int> { function show(self: Int) -> String = intToString(self) }
 
@@ -307,7 +307,7 @@ fn/lambda/if/match arm/do bodies; `do { }` sequences.
 
 ### if / match
 
-```tes
+```devtype
 let label = if score >= 60 { "pass" } else { "fail" }   // expression → needs else
 match s {
   Circle(r)             => 3.14159 * r * r,
@@ -324,7 +324,7 @@ expression. Pattern forms: `_`, literals, bindings, variants `Some(x)`, records
 
 ### Lambdas
 
-```tes
+```devtype
 let inc = (x: Int) => x + 1
 let add = (a, b) => a + b        // param types inferred from expected type
 map(xs, (_) => 0)                // _ discards a param
@@ -345,7 +345,7 @@ header follows the same no-record-construction rule as `if`/`match`. See
 
 ### do / pure
 
-```tes
+```devtype
 do {
   let x <- m        // monadic bind
   let y = e         // pure binding
@@ -360,7 +360,7 @@ else `E-PURE-AMBIG`). See [do-notation](../guide/13-do-notation.md),
 
 ### try / catch
 
-```tes
+```devtype
 let r = try { Ok(decode(u)) } catch (e: DecodeError) { Err(e) }
 ```
 
@@ -391,7 +391,7 @@ and [bundling](./bundling.md).
 
 ## Modules, imports, exports
 
-```tes
+```devtype
 module Auth.Session
 import Std.Array (first, fold)          // selective
 import Std.Array as A                    // namespace qualifier (compile-time)
@@ -409,19 +409,19 @@ Type-only erasure is automatic (no `import type`). Namespace import binds a
 compile-time qualifier, not a runtime object. Asset kinds: `json` | `text` |
 `url` | `bytes`. Module blocks (`module Types { … }`) are real child modules;
 abstract types come from per-field / per-variant `export`. Sealed subtrees are a
-`tes.json "sealed"` list, not syntax. See [modules](../guide/15-modules.md),
+`devtype.json "sealed"` list, not syntax. See [modules](../guide/15-modules.md),
 [interfaces](./interfaces.md), [bundling](./bundling.md).
 
 ## Foreign (FFI)
 
-```tes
+```devtype
 export foreign type GeoWatch                          // opaque, erased
 export foreign async function currentPosition(ms: Int) -> Coords throws JsError
 export foreign let lastKnown: Effect<Option<Coords>>
 foreign function jsonParse(s: String) -> Json throws JsError
 ```
 
-`foreign` is the only interop; a module `M.tes` may have a sibling `M.ffi.js`
+`foreign` is the only interop; a module `M.dt` may have a sibling `M.ffi.js`
 companion whose same-named exports back the `foreign` members (no body).
 `foreign type` is opaque. Fallibility is the `throws JsError` coloring (or
 `Effect<Except<T>>`). Foreign generics must be unbounded (`E-FFI-BOUND`). See

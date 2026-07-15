@@ -1,8 +1,8 @@
 # Releasing
 
-How the tes toolchain is published to npm, and how to cut a release. The model
-mirrors esbuild/swc: a thin JS launcher package (`tes-lang`) plus one prebuilt
-native binary package per platform (`@tes-lang/<platform>`).
+How the DevType toolchain is published to npm, and how to cut a release. The model
+mirrors esbuild/swc: a thin JS launcher package (`devtype`) plus one prebuilt
+native binary package per platform (`@devtype/<platform>`).
 
 [← back to the docs index](../index.md)
 
@@ -10,27 +10,27 @@ native binary package per platform (`@tes-lang/<platform>`).
 
 | Artifact | Registry / target | Contents |
 | --- | --- | --- |
-| `tes-lang` | npm (main package) | `bin/tes.js` launcher, the **std library** (`std/`), README |
-| `@tes-lang/darwin-arm64` | npm | native `tes` binary for macOS arm64 |
-| `@tes-lang/darwin-x64` | npm | native `tes` binary for macOS x64 |
-| `@tes-lang/linux-x64-gnu` | npm | native `tes` binary for Linux x64 (glibc) |
-| `@tes-lang/linux-arm64-gnu` | npm | native `tes` binary for Linux arm64 (glibc) |
-| `@tes-lang/linux-x64-musl` | npm | native `tes` binary for Linux x64 (musl) |
-| `@tes-lang/win32-x64` | npm | native `tes.exe` binary for Windows x64 |
-| `tes-vscode.vsix` | GitHub release asset | the packaged VS Code extension |
+| `devtype` | npm (main package) | `bin/devtype.js` launcher, the **std library** (`std/`), README |
+| `@devtype/darwin-arm64` | npm | native `DevType` binary for macOS arm64 |
+| `@devtype/darwin-x64` | npm | native `DevType` binary for macOS x64 |
+| `@devtype/linux-x64-gnu` | npm | native `DevType` binary for Linux x64 (glibc) |
+| `@devtype/linux-arm64-gnu` | npm | native `DevType` binary for Linux arm64 (glibc) |
+| `@devtype/linux-x64-musl` | npm | native `DevType` binary for Linux x64 (musl) |
+| `@devtype/win32-x64` | npm | native `devtype.exe` binary for Windows x64 |
+| `devtype-vscode.vsix` | GitHub release asset | the packaged VS Code extension |
 
-The platform packages are listed as `optionalDependencies` of `tes-lang`; npm
+The platform packages are listed as `optionalDependencies` of `devtype`; npm
 installs only the one whose `os`/`cpu`/`libc` constraints match the host. The
-launcher (`npm/tes-lang/bin/tes.js`) resolves that package, sets `TES_STD_DIR`
+launcher (`npm/devtype/bin/devtype.js`) resolves that package, sets `DEVTYPE_STD_DIR`
 to the bundled `std/`, and exec's the binary.
 
 ## Layout
 
 ```
 npm/
-  tes-lang/                  # main package
+  devtype/                  # main package
     package.json             # bin, files, engines, optionalDependencies pins
-    bin/tes.js               # launcher: resolve platform binary, set TES_STD_DIR, exec
+    bin/devtype.js               # launcher: resolve platform binary, set DEVTYPE_STD_DIR, exec
     README.md
     std/                     # copied from compiler/std at pack time (git-ignored)
   platform-template/
@@ -39,7 +39,7 @@ npm/
 
 scripts/release/
   version.mjs                # single source of truth for the version
-  gen-platform-pkgs.mjs      # stamp @tes-lang/<platform> + copy the binary
+  gen-platform-pkgs.mjs      # stamp @devtype/<platform> + copy the binary
   local-pack.mjs             # local end-to-end dry run (the verification gate)
 
 .github/workflows/release.yml  # tag v* → build matrix → publish
@@ -48,16 +48,16 @@ scripts/release/
 ## Std resolution
 
 An npm-installed CLI cannot rely on the repo's `./compiler/std` path, so
-`tes_cli` resolves the std library through a fallback chain (implemented in
-`tes_check`'s `Config::load`):
+`devtype_cli` resolves the std library through a fallback chain (implemented in
+`devtype_check`'s `Config::load`):
 
-1. an explicit **`Std` alias** in the project's `tes.json` wins;
-2. otherwise the **`TES_STD_DIR`** env var, if set;
+1. an explicit **`Std` alias** in the project's `devtype.json` wins;
+2. otherwise the **`DEVTYPE_STD_DIR`** env var, if set;
 3. otherwise (from-source) whatever the project provides.
 
-The launcher sets `TES_STD_DIR` to the `std/` directory bundled in the main
+The launcher sets `DEVTYPE_STD_DIR` to the `std/` directory bundled in the main
 package, so **projects installed via npm need no `Std` alias**. Setting
-`TES_STD_DIR` yourself, or adding an explicit `Std` alias, overrides the bundled
+`DEVTYPE_STD_DIR` yourself, or adding an explicit `Std` alias, overrides the bundled
 copy.
 
 ## Version bump
@@ -66,12 +66,12 @@ copy.
 run on a dirty git tree and updates every version in lockstep:
 
 - `compiler/Cargo.toml` `[workspace.package] version` — flows to
-  `CARGO_PKG_VERSION`, which is what `tes --version` prints;
+  `CARGO_PKG_VERSION`, which is what `devtype --version` prints;
 - `compiler/Cargo.lock` — the workspace crates' pinned versions;
-- `npm/tes-lang/package.json` `version` **and** the `@tes-lang/*`
+- `npm/devtype/package.json` `version` **and** the `@devtype/*`
   `optionalDependencies` pins;
 - `npm/platform-template/package.json` `version`;
-- `editors/vscode-tes/package.json` `version`.
+- `editors/vscode-devtype/package.json` `version`.
 
 ```console
 $ node scripts/release/version.mjs 1.2.3
@@ -97,12 +97,12 @@ Before tagging, run the full pipeline locally for your host platform:
 $ node scripts/release/local-pack.mjs
 ```
 
-It: builds the host binary (`cargo build --release -p tes_cli`), copies
-`compiler/std` into the main package, stamps the host `@tes-lang/<platform>`
+It: builds the host binary (`cargo build --release -p devtype_cli`), copies
+`compiler/std` into the main package, stamps the host `@devtype/<platform>`
 package, `npm pack`s both, installs the tarballs into a throwaway temp project,
-scaffolds a hello project with a **minimal `tes.json` (no `Std` alias)**, runs
-`npx tes check` and `npx tes build`, executes the emitted dist under Node, and
-asserts it prints `Hello from tes!`. It also sanity-checks the tarball file
+scaffolds a hello project with a **minimal `devtype.json` (no `Std` alias)**, runs
+`npx devtype check` and `npx devtype build`, executes the emitted dist under Node, and
+asserts it prints `Hello from DevType!`. It also sanity-checks the tarball file
 lists (std present, no `target/`, no tests). Any failing step exits non-zero.
 
 ## CI pipeline (`.github/workflows/release.yml`)
@@ -111,12 +111,12 @@ Triggered on `push` of a `v*` tag.
 
 1. **`build`** (matrix: macos-14 arm64, macos-13 x64, ubuntu x64 gnu, ubuntu
    arm64 gnu + x64 musl via [`cross`], windows x64): install the Rust toolchain
-   and target, `cargo build --release -p tes_cli --target <triple>` (native) or
+   and target, `cargo build --release -p devtype_cli --target <triple>` (native) or
    `cross build …` (aarch64/musl), then run `gen-platform-pkgs.mjs` to stamp the
    platform package and copy the binary. Each package is uploaded as an artifact.
 2. **`publish-npm`** (needs `build`): download all platform-package artifacts,
    then `npm publish --provenance --access public` **each platform package
-   first**, and finally the main `tes-lang` package (with `compiler/std` copied
+   first**, and finally the main `devtype` package (with `compiler/std` copied
    into it). Publishing platforms first guarantees the main package's
    `optionalDependencies` resolve on the registry. Auth is the `NPM_TOKEN`
    secret; provenance uses the workflow's OIDC token (`id-token: write`).
@@ -128,7 +128,7 @@ Triggered on `push` of a `v*` tag.
 
 ## One-time setup / caveats
 
-- **npm names must be registered.** `tes-lang` and the `@tes-lang` scope must be
+- **npm names must be registered.** `devtype` and the `@devtype` scope must be
   claimed on the npm registry by the maintainer before the first publish
   (availability can't be verified offline). If a name is taken, rename the main
   package and the scope consistently in `npm/`, `scripts/release/*`, and the
@@ -138,5 +138,5 @@ Triggered on `push` of a `v*` tag.
 - **`VSCE_PAT`** (optional) — a VS Code Marketplace Personal Access Token, only
   needed to automate the marketplace publish; otherwise upload the `.vsix`
   manually from the GitHub release.
-- The VS Code extension's `publisher` (`editors/vscode-tes/package.json`) must
+- The VS Code extension's `publisher` (`editors/vscode-devtype/package.json`) must
   be a real Marketplace publisher you own before `vsce publish` will succeed.

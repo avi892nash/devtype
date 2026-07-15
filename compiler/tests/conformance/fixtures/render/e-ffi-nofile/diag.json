@@ -1,7 +1,7 @@
 {
   "code": "E-FFI-NOFILE",
   "message": "`App.Clock` declares `foreign` members but has no companion file `Clock.ffi.js`",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": {
     "start": 42,
     "end": 45

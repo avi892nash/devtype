@@ -1,7 +1,7 @@
 {
   "code": "E-COHERENCE-DUP",
   "message": "conflicting instances of `Show` for `Color`",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": { "start": 217, "end": 228 },
   "labels": [
     { "start": 217, "end": 228, "message": "duplicate instance here" },

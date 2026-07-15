@@ -1,5 +1,5 @@
 error[E-PARSE]: unexpected token
- --> input.tes:3:13
+ --> input.dt:3:13
   |
 3 | let name = "λx"
   |             ^ span starts inside a multibyte char

@@ -1,5 +1,5 @@
 warning[W-FFI-EXTRA]: companion export `haversineRadians` is not declared `foreign` in App.Geo
- --> fixtures/render/x-cross-file/main.tes:3:25
+ --> fixtures/render/x-cross-file/main.dt:3:25
   |
 3 | export foreign function distanceMeters(a: Coords, b: Coords) -> Number
   |                         ^^^^^^^^^^^^^^ module declares its foreign members here

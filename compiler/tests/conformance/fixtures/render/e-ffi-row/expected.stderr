@@ -1,5 +1,5 @@
 error[E-FFI-ROW]: a row-tail record `{ ... | r }` has no stable JS representation in a foreign signature
- --> input.tes:3:34
+ --> input.dt:3:34
   |
 3 | export foreign function widen(p: { x: Number | r }) -> Number
   |                                  ^^^^^^^^^^^^^^^^^

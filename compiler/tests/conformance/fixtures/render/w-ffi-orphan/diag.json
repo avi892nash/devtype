@@ -1,7 +1,7 @@
 {
   "code": "W-FFI-ORPHAN",
   "message": "companion `Stale.ffi.js` exists but `App.Stale` declares no `foreign` value members",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": {
     "start": 7,
     "end": 16

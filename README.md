@@ -1,12 +1,13 @@
-# tes
+# DevType
 
-tes is a statically-typed language that compiles to readable JavaScript.
+DevType is a statically-typed language that compiles to readable JavaScript.
 
-It keeps four things that usually trade off against each other: **PureScript-grade
-soundness**, **TypeScript-grade compile speed**, **Rust-grade error handling**,
-and **JavaScript output you can actually read**.
+It keeps four things that usually trade off against each other: **sound static
+typing** (no `null`, no coercion, no escape hatches), **fast per-declaration
+compile speed**, **honest, typed error handling**, and **JavaScript output you
+can actually read**.
 
-```tes
+```devtype
 module Store
 
 import Std.Array (first, fold)
@@ -43,14 +44,14 @@ That module compiles to plain ESM — tagged objects for the enum, a direct call
 for the pipe, a `switch` for the `match`, one thunk for the `Effect` — with no
 runtime framework and nothing you did not ask for.
 
-## What tes gives you
+## What DevType gives you
 
 - **Soundness by construction.** No `null`, no `undefined`, no truthiness, no
   implicit coercion. Absence is `Option`, recoverable failure is `Result`, and
   the only way to crash is the explicit `!`.
 - **Fast, incremental checking.** Every declaration has a mandatory boundary
   signature, so checking is per-declaration — parallel, cached, and free of
-  whole-program inference or type-level computation. Auto-derived `.tei`
+  whole-program inference or type-level computation. Auto-derived `.dti`
   interface files mean a body edit rechecks nothing downstream.
 - **Honest errors.** `Result` and `?` for failure-as-data; typed `throws`
   exceptions with a single `try`/`catch` boundary for pipelines that should
@@ -69,12 +70,12 @@ runtime framework and nothing you did not ask for.
 
 ```console
 $ cd compiler && cargo build --release      # build the compiler
-$ tes check  path/to/project              # type-check
-$ tes build  path/to/project              # emit ESM + manifest to outDir
+$ devtype check  path/to/project              # type-check
+$ devtype build  path/to/project              # emit ESM + manifest to outDir
 ```
 
 The full walkthrough — first project, running the output under Node, and the
-playground (`cargo run -p tes_playground`) — is in
+playground (`cargo run -p devtype_playground`) — is in
 **[docs/getting-started.md](docs/getting-started.md)**.
 
 ## Documentation
@@ -117,11 +118,11 @@ Start at **[docs/index.md](docs/index.md)**.
 ## Repository layout
 
 ```
-grammar/tes.ebnf     The normative grammar.
+grammar/devtype.ebnf     The normative grammar.
 compiler/            The compiler (a Rust workspace) and the standard library
                      under compiler/std/.
 docs/                This documentation set.
-examples/            Runnable tes: a showcase, FFI examples, and an app.
+examples/            Runnable DevType: a showcase, FFI examples, and an app.
 ```
 
 ## License

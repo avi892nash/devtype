@@ -1,0 +1,11 @@
+[package]
+name = "devtype_codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+devtype_base = { workspace = true }
+devtype_syntax = { workspace = true }
+devtype_types = { workspace = true }
+devtype_check = { workspace = true }

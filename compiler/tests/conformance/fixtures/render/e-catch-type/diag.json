@@ -1,8 +1,8 @@
 {
   "code": "E-CATCH-TYPE",
   "message": "this call throws `DecodeError`, but the enclosing `catch` binds `ParseError`; the error types must match exactly (no widening)",
-  "source": "input.tes",
-  "display": "examples/app/Fail.tes",
+  "source": "input.dt",
+  "display": "examples/app/Fail.dt",
   "primary": { "start": 117, "end": 125 },
   "labels": [
     { "start": 140, "end": 150, "message": "the catch binds `ParseError` here" }

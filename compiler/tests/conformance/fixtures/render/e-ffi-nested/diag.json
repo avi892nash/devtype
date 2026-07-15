@@ -1,7 +1,7 @@
 {
   "code": "E-FFI-NESTED",
   "message": "`foreign` member `now` is not allowed in a nested `module` block",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": {
     "start": 53,
     "end": 56

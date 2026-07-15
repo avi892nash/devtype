@@ -1,5 +1,0 @@
----
-source: crates/tes_syntax/tests/decl_tests.rs
-expression: sexp
----
-(file (module App.Editor.Api) (export record Doc = (rec (export id: (app Int)) (export body: (app String)))))

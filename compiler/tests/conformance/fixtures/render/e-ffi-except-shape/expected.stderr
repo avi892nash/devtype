@@ -1,5 +1,5 @@
 error[E-FFI-EXCEPT-SHAPE]: a foreign `throws` fixes its error component to `JsError`
- --> input.tes:5:65
+ --> input.dt:5:65
   |
 5 | export foreign async function fetch(u: String) -> String throws HttpError
   |                                                                 ^^^^^^^^^

@@ -1,7 +1,7 @@
 {
   "code": "E-COHERENCE-DUP",
   "message": "duplicate binding `answer`",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": { "start": 176, "end": 182 },
   "labels": [
     { "start": 176, "end": 182, "message": "first bound here on line 12" },

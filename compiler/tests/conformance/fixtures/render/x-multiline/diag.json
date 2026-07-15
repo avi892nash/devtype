@@ -1,7 +1,7 @@
 {
   "code": "E-MATCH-EXHAUST",
   "message": "non-exhaustive `match`: `Green` and `Blue` are not covered",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": { "start": 49, "end": 80 },
   "labels": [
     { "start": 49, "end": 80, "message": "this `match` does not cover every constructor" }

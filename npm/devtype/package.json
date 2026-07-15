@@ -1,0 +1,43 @@
+{
+  "name": "devtype",
+  "version": "0.0.0",
+  "description": "The DevType compiler — a statically-typed language that compiles to JavaScript. CLI: check / build / explain-rebuild.",
+  "keywords": [
+    "devtype",
+    "compiler",
+    "typed",
+    "javascript",
+    "language",
+    "esm"
+  ],
+  "homepage": "https://github.com/devtype/devtype#readme",
+  "bugs": {
+    "url": "https://github.com/devtype/devtype/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devtype/devtype.git",
+    "directory": "npm/devtype"
+  },
+  "license": "MIT",
+  "type": "commonjs",
+  "bin": {
+    "devtype": "bin/devtype.js"
+  },
+  "files": [
+    "bin/devtype.js",
+    "std/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "optionalDependencies": {
+    "@devtype/darwin-arm64": "0.0.0",
+    "@devtype/darwin-x64": "0.0.0",
+    "@devtype/linux-x64-gnu": "0.0.0",
+    "@devtype/linux-arm64-gnu": "0.0.0",
+    "@devtype/linux-x64-musl": "0.0.0",
+    "@devtype/win32-x64": "0.0.0"
+  }
+}

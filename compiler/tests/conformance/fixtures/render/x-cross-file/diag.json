@@ -1,8 +1,8 @@
 {
   "code": "W-FFI-EXTRA",
   "message": "companion export `haversineRadians` is not declared `foreign` in App.Geo",
-  "source": "main.tes",
-  "display": "fixtures/render/x-cross-file/main.tes",
+  "source": "main.dt",
+  "display": "fixtures/render/x-cross-file/main.dt",
   "primary": { "start": 40, "end": 54 },
   "extra_sources": [
     { "name": "companion", "path": "companion.ffi.js" }

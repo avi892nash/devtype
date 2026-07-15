@@ -1,0 +1,16 @@
+{
+  "code": "E-FFI-IMPORT-DEVTYPE",
+  "message": "a companion may not import a DevType module's emitted output `./Helper.js`",
+  "source": "input.ffi.js",
+  "primary": {
+    "start": 21,
+    "end": 34
+  },
+  "labels": [],
+  "notes": [
+    "data flows DevType \u2192 companion via arguments, never the reverse via imports"
+  ],
+  "helps": [
+    "rename the helper so it does not collide with a sibling `.dt` module"
+  ]
+}

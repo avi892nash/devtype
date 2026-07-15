@@ -1,0 +1,24 @@
+---
+source: crates/devtype_syntax/tests/example_snapshots.rs
+expression: rendered
+---
+Module      [SOL]
+Upper      App
+Dot       
+Upper      Config
+Export      [NL,SOL]
+Type      
+Upper      AppConfig
+Eq        
+LBrace    
+Export    
+Ident      title
+Colon     
+Upper      String
+Comma     
+Export    
+Ident      maxItems
+Colon     
+Upper      Int
+RBrace    
+Eof         [NL,SOL]

@@ -1,0 +1,42 @@
+{
+  "name": "devtype-lang",
+  "displayName": "DevType",
+  "description": "Syntax highlighting for the DevType language (statically-typed, compiles to JavaScript).",
+  "version": "0.1.0",
+  "publisher": "devtype-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "devtype",
+    "syntax",
+    "highlighting",
+    "language"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "devtype",
+        "aliases": [
+          "DevType"
+        ],
+        "extensions": [
+          ".dt",
+          ".dti"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "devtype",
+        "scopeName": "source.devtype",
+        "path": "./syntaxes/devtype.tmLanguage.json"
+      }
+    ]
+  }
+}

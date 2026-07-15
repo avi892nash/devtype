@@ -1,0 +1,112 @@
+module Showcase
+
+// ---------------------------------------------------------------
+// DevType showcase: types, traits, Result/Option, ?, Except, do, async.
+// DevType is IMMUTABLE — no `mut`, no reassignment, no `while`.
+// Pure accumulation uses `fold`; genuine mutation lives only in
+// `Effect`, via `Ref` (so pure functions stay pure).
+// Fallible JS bindings are COLORED `throws JsError`, like async;
+// the compiler generates the catch at the binding — no `try` keyword.
+// ---------------------------------------------------------------
+
+import Std.Array (first, fold)
+import Std.Ref (Ref)
+import Std.Effect (sequenceAll)
+import Std.Except (Except)
+import Std.Option (okOr)
+import Std.Unknown (Unknown, asInt, asString, field)
+
+// --- Algebraic data types --------------------------------------
+enum Shape {
+  Circle(Number),
+  Rect(Number, Number),
+}
+
+// A record type (nominal once named).
+type User = {
+  id: Int,
+  name: String,
+  email: Option<String>,   // no null: absence is Option
+}
+
+// --- Traits (coherent type classes) ----------------------------
+trait Area<T> {
+  function area(self: T) -> Number
+}
+
+impl Area<Shape> {
+  function area(self: Shape) -> Number {
+    match self {
+      Circle(r)  => 3.14159 * r * r,
+      Rect(w, h) => w * h,
+    }
+  }
+}
+
+// Pure accumulation with fold — no mutable counter needed.
+function totalArea<T: Area>(shapes: Array<T>) -> Number =
+  shapes |> fold(0.0, (acc, s) => acc + area(s))   // trait method as a free function
+
+// The SAME computation the imperative way — only possible in Effect,
+// because `Ref` mutation returns Effect. A pure `function` could not do this.
+function totalAreaViaRef(shapes: Array<Shape>) -> Effect<Number> {
+  do {
+    let acc <- Ref.new(0.0)                    // Ref.new : Number -> Effect<Ref<Number>>
+    for s in shapes {                          // `for` is a pure comprehension: this COLLECTS
+      Ref.modify(acc, (n) => n + area(s))      //   an Array<Effect<Unit>> (runs nothing) …
+    } |> sequenceAll                           // … then sequenceAll runs them in order.
+    Ref.read(acc)                              // Ref.read : Ref<Number> -> Effect<Number>
+  }
+}
+
+// --- Error handling with ? ------------------------
+function parseLevel(raw: String) -> Result<Int, String> {
+  let n = (parseInt(raw) |> okOr("not an integer"))?   // Option -> Result, then propagate
+  if n < 0 or n > 10 {
+    Err(`out of range: ${intToString(n)}`)
+  } else {
+    Ok(n)
+  }
+}
+
+// --- throws: the exception effect -------------------------------
+// Fallibility is the `throws` coloring (typed, like async). The glue
+// normalizes raw JS failures into the channel; a `try`/`catch` block
+// discharges it into an `Except<Unknown> = Result<Unknown, JsError>`
+// value. Implemented by the sibling companion file showcase.ffi.js
+// (DevType's one FFI mechanism). JSON output crosses as opaque `Unknown`.
+foreign function jsonParse(s: String) -> Unknown throws JsError
+foreign async function fetchRemote(raw: String) -> User throws JsError
+
+function decodeUser(raw: String) -> Except<User> {
+  // try/catch reifies the JsError channel into a Result value, then `?` propagates.
+  let json = (try { Ok(jsonParse(raw)) } catch (e: JsError) { Err(e) })?
+  let id   = (json |> field("id") |> asInt |> okOr(JsError("bad id")))?
+  let name = (json |> field("name") |> asString |> okOr(JsError("bad name")))?
+  Ok(User { id, name, email: None })
+}
+
+// --- do: general monadic do-notation ---------------------------
+function pairSum(xs: Array<Int>, ys: Array<Int>) -> Option<Int> {
+  do {
+    let a <- first(xs)
+    let b <- first(ys)
+    pure(a + b)
+  }
+}
+
+// --- async + typed errors compose ------------------------------
+// async + throws compose: rejection is the typed channel.
+// A rejecting binding is firewalled AT THE BINDING, never here.
+// `await fetchRemote(raw)?` parses as `(await fetchRemote(raw))?` (C3).
+async function loadUser(raw: String) -> Except<User> {
+  let user = await fetchRemote(raw)?   // await first, then ? propagates
+  Ok(user)
+}
+
+// --- Entry point: effects are typed ----------------------------
+function main() -> Effect<Unit> {
+  let shapes = [Circle(2.0), Rect(3.0, 4.0)]
+  let total  = totalArea(shapes)
+  println(`total area = ${numberToString(total)}`)
+}

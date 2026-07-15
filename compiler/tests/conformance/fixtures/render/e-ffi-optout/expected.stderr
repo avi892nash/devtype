@@ -1,8 +1,7 @@
-error[E-FFI-OPTOUT]: the top-level opt-out requires BOTH the first-line pragma AND a tes.json `ffi.allowUnsafeTopLevel` entry
+error[E-FFI-OPTOUT]: the top-level opt-out requires BOTH the first-line pragma AND a devtype.json `ffi.allowUnsafeTopLevel` entry
  --> input.ffi.js:1:1
   |
-1 | /* tes-ffi: allow-unsafe-top-level */
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  | ... (span continues onto later lines)
+1 | /* devtype-ffi: allow-unsafe-top-level */
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: the pragma is present but the module is not listed in `ffi.allowUnsafeTopLevel`

@@ -1,7 +1,7 @@
 {
   "code": "E-FFI-ROW",
   "message": "a row-tail record `{ ... | r }` has no stable JS representation in a foreign signature",
-  "source": "input.tes",
+  "source": "input.dt",
   "primary": {
     "start": 49,
     "end": 66

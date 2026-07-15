@@ -1,15 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/tes_base",
-    "crates/tes_syntax",
-    "crates/tes_types",
-    "crates/tes_check",
-    "crates/tes_ffi",
-    "crates/tes_codegen",
-    "crates/tes_bundle",
-    "crates/tes_cli",
-    "crates/tes_playground",
+    "crates/devtype_base",
+    "crates/devtype_syntax",
+    "crates/devtype_types",
+    "crates/devtype_check",
+    "crates/devtype_ffi",
+    "crates/devtype_codegen",
+    "crates/devtype_bundle",
+    "crates/devtype_cli",
+    "crates/devtype_playground",
 ]
 
 [workspace.package]
@@ -18,9 +18,9 @@ version = "0.0.0"
 license = "MIT"
 
 [workspace.dependencies]
-# Real dependencies used by tes_base and future crates. Only tes_base
+# Real dependencies used by devtype_base and future crates. Only devtype_base
 # pulls in what it needs today; the stub crates stay dependency-free except
-# for tes_base itself.
+# for devtype_base itself.
 rayon = "1.10"
 blake3 = "1.5"
 serde = { version = "1.0", features = ["derive"] }
@@ -34,10 +34,10 @@ flate2 = "1.0"
 insta = "1.40"
 
 # Internal crates, referenced by path so members can depend on each other.
-tes_base = { path = "crates/tes_base" }
-tes_syntax = { path = "crates/tes_syntax" }
-tes_types = { path = "crates/tes_types" }
-tes_check = { path = "crates/tes_check" }
-tes_ffi = { path = "crates/tes_ffi" }
-tes_codegen = { path = "crates/tes_codegen" }
-tes_bundle = { path = "crates/tes_bundle" }
+devtype_base = { path = "crates/devtype_base" }
+devtype_syntax = { path = "crates/devtype_syntax" }
+devtype_types = { path = "crates/devtype_types" }
+devtype_check = { path = "crates/devtype_check" }
+devtype_ffi = { path = "crates/devtype_ffi" }
+devtype_codegen = { path = "crates/devtype_codegen" }
+devtype_bundle = { path = "crates/devtype_bundle" }

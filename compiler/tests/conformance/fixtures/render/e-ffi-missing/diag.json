@@ -1,8 +1,8 @@
 {
   "code": "E-FFI-MISSING",
   "message": "foreign member `currentPosition` has no implementation in companion file",
-  "source": "input.tes",
-  "display": "examples/ffi/Geo.tes",
+  "source": "input.dt",
+  "display": "examples/ffi/Geo.dt",
   "primary": { "start": 1293, "end": 1308 },
   "labels": [
     { "start": 1293, "end": 1308, "message": "declared here" }

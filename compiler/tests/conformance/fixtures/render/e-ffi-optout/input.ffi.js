@@ -1,3 +1,3 @@
-/* tes-ffi: allow-unsafe-top-level */
+/* devtype-ffi: allow-unsafe-top-level */
 registerWasm();
 export const run = () => 0;

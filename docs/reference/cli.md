@@ -1,6 +1,6 @@
 # CLI reference
 
-The `tes` driver. Its surface is deliberately small: three subcommands and two
+The `devtype` driver. Its surface is deliberately small: three subcommands and two
 flags.
 
 [← back to the docs index](../index.md)
@@ -8,21 +8,21 @@ flags.
 ## Usage
 
 ```
-tes <COMMAND> [PATH] [FLAGS]
+devtype <COMMAND> [PATH] [FLAGS]
 ```
 
-`PATH` is the project directory (containing `tes.json`) or the `tes.json`
+`PATH` is the project directory (containing `devtype.json`) or the `devtype.json`
 file itself. It defaults to the current directory.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
-| `tes check [PATH]` | Parse, resolve, type-check, and verify FFI companions. Emits nothing. |
-| `tes build [PATH]` | Run `check`, then emit ES modules + the runtime loader + `manifest.json` into `outDir`, bundled into chunks. |
-| `tes explain-rebuild [PATH]` | Run `check`, then print only the per-module rebuild/cache table. |
-| `tes --help` / `-h` | Show help. |
-| `tes --version` / `-V` | Show the version. |
+| `devtype check [PATH]` | Parse, resolve, type-check, and verify FFI companions. Emits nothing. |
+| `devtype build [PATH]` | Run `check`, then emit ES modules + the runtime loader + `manifest.json` into `outDir`, bundled into chunks. |
+| `devtype explain-rebuild [PATH]` | Run `check`, then print only the per-module rebuild/cache table. |
+| `devtype --help` / `-h` | Show help. |
+| `devtype --version` / `-V` | Show the version. |
 
 ## Flags
 
@@ -37,7 +37,7 @@ file itself. It defaults to the current directory.
 | --- | --- |
 | `0` | Success — no errors. (Warnings alone do not change the exit code, unless configured to error, e.g. `ffi.extraExports: "error"`.) |
 | `1` | The build produced diagnostics at error severity (type errors, FFI verification failures, and so on). |
-| `2` | Misuse — an unknown subcommand or flag, or a `tes.json` that failed to load. |
+| `2` | Misuse — an unknown subcommand or flag, or a `devtype.json` that failed to load. |
 
 ## Output
 
@@ -46,18 +46,18 @@ file itself. It defaults to the current directory.
 A clean check prints a single line:
 
 ```console
-$ tes check
-tes: ok
+$ devtype check
+devtype: ok
 ```
 
 Otherwise it renders each diagnostic (code, message, source span) and a summary:
 
 ```console
-$ tes check
+$ devtype check
 error[E-FFI-MISSING]: foreign member `schedule` has no matching export in the companion file
-  --> app/Clock.tes:6:1
+  --> app/Clock.dt:6:1
    ...
-tes: 1 error(s), 0 warning(s)
+devtype: 1 error(s), 0 warning(s)
 ```
 
 ### `build`
@@ -65,7 +65,7 @@ tes: 1 error(s), 0 warning(s)
 `build` prints the chunk table and where it wrote:
 
 ```console
-$ tes build
+$ devtype build
 Build: 1 chunk(s), 3 std module(s) + loader. Sizes: estimate.
   c0   entry   main.446b31d5b1.js   decls=5   raw=1186B   min~865B   gz~449B
 Wrote 10 to out
@@ -82,7 +82,7 @@ Prints one line per module — `cache-hit` or `rebuilt` (with the reason) — in
 dependency order:
 
 ```console
-$ tes explain-rebuild
+$ devtype explain-rebuild
 Std.Array: cache-hit
 Std.Console: cache-hit
 ...
@@ -90,15 +90,15 @@ App.Main: rebuilt (source changed)
 ```
 
 Rebuild reasons are: first build; the module's own source changed; a direct
-import's `.tei` interface changed (the changed modules are named); the FFI
+import's `.dti` interface changed (the changed modules are named); the FFI
 companion's shape fingerprint changed; or other compiler/config inputs changed.
 
 ## The cache
 
 `check` is a pure function of the compiler *build*, each module's source hash,
-its direct imports' `.tei` interface hashes, and its FFI fingerprint. Results are
-stored in a content-addressed cache under `.tes-cache/` in the project. Because a
-body-only edit cannot change a module's `.tei`, re-running after such an edit
+its direct imports' `.dti` interface hashes, and its FFI fingerprint. Results are
+stored in a content-addressed cache under `.devtype-cache/` in the project. Because a
+body-only edit cannot change a module's `.dti`, re-running after such an edit
 rechecks only that module and replays cached results for the rest — a no-op run
 is genuinely skipped.
 

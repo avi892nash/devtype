@@ -1,13 +1,13 @@
 # Errors as values
 
-tes has no `null`, no `undefined`, and no invisible `throw`. A value that
+DevType has no `null`, no `undefined`, and no invisible `throw`. A value that
 might be absent, or an operation that might fail, says so *in its type* — and
 you get the answer out with one of two one-character operators: `?` to
 propagate, `!` to crash. This chapter covers the two carrier types (`Option`
 and `Result`), those operators, and the small set of std combinators that go
 with them.
 
-```tes
+```devtype
 module Sample.Levels
 
 import Std.Result (Result)
@@ -38,7 +38,7 @@ there in the return type.
 
 `Option<T>` is the type of a value that might not be there:
 
-```tes
+```devtype
 enum Option<T> { Some(T), None }
 ```
 
@@ -46,7 +46,7 @@ Anything that in JavaScript would return `null`, `undefined`, or "sometimes a
 value" returns `Option` instead. `Std.Array.first` is the canonical example —
 an empty array has no first element:
 
-```tes
+```devtype
 import Std.Option (Option, unwrapOr)
 import Std.Array (first)
 
@@ -68,7 +68,7 @@ an `Option<String>` as a `String`.
 
 When a failure carries information — *why* it failed — reach for `Result`:
 
-```tes
+```devtype
 enum Result<T, E> { Ok(T), Err(E) }
 ```
 
@@ -82,7 +82,7 @@ operation can go wrong, as `ParseError` did above.
 failure. On a `Result<T, E>` it yields `T` or returns the `Err`; on an
 `Option<T>` it yields `T` or returns `None`.
 
-```tes
+```devtype
 import Std.Result (Result)
 
 export function pairSum(xs: Array<Int>, ys: Array<Int>) -> Result<Int, String> {
@@ -116,7 +116,7 @@ convert first:
 
 - **Widen one error type into another** with `mapErr`:
 
-  ```tes
+  ```DevType
   import Std.Result (Result, mapErr)
 
   export enum DbError { export NotFound }
@@ -134,8 +134,8 @@ convert first:
 - **Turn an `Option` into a `Result`** with `okOr`, supplying the error to use
   for `None` — that is what the very first example did.
 
-(Rust widens automatically through its `From` trait. tes does not: exact
-match plus an explicit `mapErr`/`okOr` is the whole story. See
+(There is no implicit error-type widening. An exact type match plus an explicit
+`mapErr`/`okOr` is the whole story. See
 [`../DECISIONS.md`](../DECISIONS.md) for why.)
 
 Both an enum you export from a signature — like `AppError` above — must itself
@@ -147,13 +147,13 @@ name a private type in its signature.
 `expr!` unwraps the success value, or **panics** — crashes the program — on
 failure:
 
-```tes
+```devtype
 import Std.Number (parseInt)
 
 export function mustParse(raw: String) -> Int = parseInt(raw)!   // crash if not an Int
 ```
 
-`!` is the *only* way a tes program can crash, and it is a single greppable
+`!` is the *only* way a DevType program can crash, and it is a single greppable
 character. There is no hidden `.unwrap()` buried in a method name, no library
 function that throws behind your back. When something goes wrong at 3am, `grep
 '!'` finds every place that chose to crash rather than handle a failure. Use
@@ -164,7 +164,7 @@ everywhere else.
 
 When you want to *do something* with both outcomes rather than propagate, match:
 
-```tes
+```devtype
 import Std.Result (Result)
 
 export function describe(r: Result<Int, String>) -> String =
@@ -203,7 +203,7 @@ are not propagating. All are free functions — call them directly or pipe with
 | `isOk` | `(Result<A, E>) -> Bool` | test for success |
 | `ok` | `(Result<A, E>) -> Option<A>` | Result → Option (drops the error) |
 
-```tes
+```devtype
 import Std.Result (Result, map, unwrapOr)
 import Std.Number (parseInt)
 
@@ -236,20 +236,20 @@ if (_r0.tag === "Err") return _r0;    // ? = flat early return
 const n = _r0._0;
 ```
 
-`!` compiles to an unwrap that throws `TesPanic` on the failure tag — the one
+`!` compiles to an unwrap that throws `DevTypePanic` on the failure tag — the one
 crash channel:
 
 ```js
 // parseInt(raw)!
 const _p = parseInt(raw);
-if (_p.tag !== "Some") throw new TesPanic("unwrap of None");
+if (_p.tag !== "Some") throw new DevTypePanic("unwrap of None");
 _p._0
 ```
 
 Compared to JavaScript's `try`/`catch`, the failure is a value you can name,
 pass around, and are *forced* to handle — the type checker will not let you
 forget. When failure should instead interrupt a whole pipeline and be handled
-once at the edge, tes offers a second mechanism, typed exceptions, covered
+once at the edge, DevType offers a second mechanism, typed exceptions, covered
 next.
 
 ---

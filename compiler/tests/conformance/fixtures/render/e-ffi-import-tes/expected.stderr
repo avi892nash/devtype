@@ -1,8 +1,0 @@
-error[E-FFI-IMPORT-TES]: a companion may not import a Tes module's emitted output `./Helper.js`
- --> input.ffi.js:1:22
-  |
-1 | import { util } from "./Helper.js";
-  |                      ^^^^^^^^^^^^^
-  |
-  = note: data flows Tes → companion via arguments, never the reverse via imports
-  = help: rename the helper so it does not collide with a sibling `.tes` module

@@ -1,6 +1,6 @@
 # Diagnostics reference
 
-Every diagnostic code the tes compiler can emit. Codes are stable strings:
+Every diagnostic code the DevType compiler can emit. Codes are stable strings:
 `E-` prefixes an error (fails the build), `W-` a warning (the program is still
 well-formed). This is the index to google when a code shows up in your terminal.
 
@@ -10,7 +10,7 @@ Diagnostics render with the code, a message, and a source span:
 
 ```
 error[E-TYPE-MISMATCH]: expected `String`, found `Int`
-  --> src/App.tes:4:11
+  --> src/App.dt:4:11
    |
  4 |   println(42)
    |           ^^
@@ -24,7 +24,7 @@ error[E-TYPE-MISMATCH]: expected `String`, found `Int`
 | `E-MATCH-EXHAUST` | error | A `match` does not cover every case; the message names a missing witness. |
 | `W-MATCH-UNREACHABLE` | warning | A `match` arm is already covered by earlier arms and can never run. |
 
-```tes
+```devtype
 // E-MATCH-EXHAUST — the `None` case is missing:
 match opt {
   Some(x) => x,
@@ -42,7 +42,7 @@ match opt {
 | `E-LAMBDA-INFER` | error | A lambda parameter's type cannot be inferred — there is no expected function type at that position. Annotate it. |
 | `E-PRIVATE-FIELD` | error | Cross-module access of a record field that is not `export`ed. |
 
-```tes
+```devtype
 // E-TYPE-MISMATCH — no implicit Int/Number mixing:
 let x: Number = 1        // 1 is Int; write 1.0
 // E-NO-INSTANCE — comparing a type with no Ord instance:
@@ -62,7 +62,7 @@ if myWidget < other { ... }
 | `E-PURE-AMBIG` | error | `pure(e)` used where its target monad cannot be inferred. |
 | `E-NO-MONAD` | error | No `Monad` instance for the head constructor of a `do` block. |
 
-```tes
+```devtype
 // E-THROWS-CTX — calling a colored function from an uncolored one:
 function f(u: Unknown) -> Int = decodeIt(u)   // decodeIt : ... throws E
 ```
@@ -107,7 +107,7 @@ function f(u: Unknown) -> Int = decodeIt(u)   // decodeIt : ... throws E
 | `W-CHUNK-GROUP-UNKNOWN` | warning | A `splitting.groups` entry names a module path that matches no discovered module; the entry is ignored. |
 | `E-FFI-NESTED` | error | A `foreign` member declared in a non-primary module block — companions are a per-file contract. |
 
-```tes
+```devtype
 // E-PRIVATE-LEAK — the error enum must be exported too:
 enum MyErr { Bad }
 export function run() -> Result<Int, MyErr> { ... }   // MyErr is private
@@ -124,12 +124,12 @@ Errors:
 | `E-FFI-PARSE` | error | The companion does not parse as an ES module. |
 | `E-FFI-TOPLEVEL` | error | The companion's top level is not declarations-only (it runs code at chunk load). |
 | `E-FFI-TLA` | error | Top-level `await` in a companion — it makes the whole chunk async. No opt-out. |
-| `E-FFI-OPTOUT` | error | The unsafe-top-level opt-out is half-applied: the `tes.json` entry and the in-file pragma must both be present. |
+| `E-FFI-OPTOUT` | error | The unsafe-top-level opt-out is half-applied: the `devtype.json` entry and the in-file pragma must both be present. |
 | `E-FFI-CJS` | error | `require` / `module.exports` / `exports.x` in a companion — companions are ES modules. |
 | `E-FFI-DEFAULT` | error | `export default` in a companion — foreign members are named. |
 | `E-FFI-EXPORT-STAR` | error | `export * from "…"` in a companion — the export set must be syntactically enumerable. |
 | `E-FFI-REEXPORT-BARE` | error | Re-export directly from a bare npm specifier — pass it through a shim you wrote. |
-| `E-FFI-IMPORT-TES` | error | A companion imports a tes module's emitted output — data flows in via arguments, never back via imports. |
+| `E-FFI-IMPORT-DEVTYPE` | error | A companion imports a DevType module's emitted output — data flows in via arguments, never back via imports. |
 | `E-FFI-CROSS-COMPANION` | error | A companion imports another module's companion — share via a plain relative helper `.js`. |
 | `E-FFI-BOUND` | error | A trait bound on a foreign generic — bounds would leak the dictionary ABI into hand-written JS. |
 | `E-FFI-ROW` | error | A row-tail record type in a foreign signature — no stable JS shape. |
@@ -141,7 +141,7 @@ Warnings:
 | --- | --- | --- |
 | `W-FFI-EXTRA` | warning | A companion export not declared `foreign` (usually an accidental helper). Severity configurable via `ffi.extraExports`. |
 | `W-FFI-ORPHAN` | warning | A companion file exists but the module declares no foreign members; the file is ignored and not bundled. |
-| `W-FFI-ARITY` | warning | A companion export syntactically declares more parameters than the tes arity (best-effort; suppressed under rest/default params). |
+| `W-FFI-ARITY` | warning | A companion export syntactically declares more parameters than the DevType arity (best-effort; suppressed under rest/default params). |
 | `W-FFI-REL-DYNIMPORT` | warning | A relative dynamic `import()` inside a companion body — a chunked file cannot rebase it. |
 | `W-FFI-EVAL` | warning | `eval` / `Function` / `with` found — member-level tree-shaking is disabled for that file. |
 | `W-FFI-GENERIC-RETURN` | warning | A foreign function returns a bare type variable — the unpluggable null hole. Return `Option<t>` instead. |

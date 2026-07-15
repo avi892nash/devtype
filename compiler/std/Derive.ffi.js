@@ -1,22 +1,22 @@
 // Companion for Std.Derive foreign members (verified in M8). These back the
-// compiler-generated derive impls. `TesRaise` (used below to signal a decode
+// compiler-generated derive impls. `DevTypeRaise` (used below to signal a decode
 // failure) is the exception carrier the codegen lowers `throws` to; it is
 // imported from the shared `Std.Prim` kernel companion so its class identity
-// matches every generated `instanceof TesRaise` fence (PRIM model — there is
-// no `@tes/runtime` package). The M8 companion verifier checks these exports
-// against Derive.tes.
+// matches every generated `instanceof DevTypeRaise` fence (PRIM model — there is
+// no `@devtype/runtime` package). The M8 companion verifier checks these exports
+// against Derive.dt.
 // NOTE: the specifier is LOWERCASE — std JS deploys under lowercase names
 // (`./prim.ffi.js`, the same mirror convention as `./console.js`), so a
 // companion-to-companion import targets the DEPLOYED name, not the on-disk
 // source casing (`Prim.ffi.js`); otherwise it breaks on a case-sensitive FS.
 //
-// A `TesRaise` carries a `JsError` payload (never a bare object): the error
+// A `DevTypeRaise` carries a `JsError` payload (never a bare object): the error
 // component of every FFI fallibility shape is fixed to `JsError`
 // (docs/foreign-functions.md §6 `E-FFI-EXCEPT-SHAPE`), so a derived-decode
-// failure discharged in a tes `try { ... } catch (e: JsError) { ... }` block
+// failure discharged in a DevType `try { ... } catch (e: JsError) { ... }` block
 // sees a proper `JsError` (with a `.message`), exactly like `normalizeRaise`
 // produces for a raw JS throw.
-import { TesRaise, JsError } from "./prim.ffi.js";
+import { DevTypeRaise, JsError } from "./prim.ffi.js";
 
 export const cmpField = (a, b) => {
   if (a < b) return { tag: "Less" };
@@ -46,18 +46,18 @@ export const encodeField = (value) => value;
 
 export const decodeField = (u, name) => {
   if (u == null || typeof u !== "object" || !(name in u)) {
-    throw new TesRaise(new JsError("missing field: " + name));
+    throw new DevTypeRaise(new JsError("missing field: " + name));
   }
   return u[name];
 };
 
 export const decodeTag = (u) => {
   if (u == null || typeof u !== "object" || typeof u.tag !== "string") {
-    throw new TesRaise(new JsError("missing variant tag"));
+    throw new DevTypeRaise(new JsError("missing variant tag"));
   }
   return u.tag;
 };
 
 export const failDecode = (message) => {
-  throw new TesRaise(new JsError(message));
+  throw new DevTypeRaise(new JsError(message));
 };

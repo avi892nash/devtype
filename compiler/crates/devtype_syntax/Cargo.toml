@@ -1,0 +1,12 @@
+[package]
+name = "devtype_syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+devtype_base = { workspace = true }
+unicode-ident = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }

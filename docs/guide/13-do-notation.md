@@ -5,7 +5,7 @@ its result; a plain `let =` binds a pure value; the trailing expression is the
 block's result. It is the same notation whether you are threading `Option`,
 `Result`, `Effect`, `Promise`, or a monad you wrote yourself.
 
-```tes
+```devtype
 import Std.Array (first)
 
 function pairSum(xs: Array<Int>, ys: Array<Int>) -> Option<Int> {
@@ -32,7 +32,7 @@ difference:
 - `let x = e` — **pure binding**. `e` is an ordinary expression; `x` is bound to
   it directly. Nothing is unwrapped and nothing runs.
 
-```tes
+```devtype
 import Std.Ref (Ref)
 
 function counter(start: Int, step: Int) -> Effect<Int> {
@@ -53,7 +53,7 @@ value already in the monad (like `Ref.read(r) : Effect<Int>`) or a `pure(...)`.
 `pure(e)` lifts a plain value into the current monad. Inside a `do` block it
 targets *that block's* monad automatically — you never name the monad:
 
-```tes
+```devtype
 do {
   let a <- first(xs)
   pure(a + 1)          // Option: pure(a + 1) is Some(a + 1)
@@ -63,7 +63,7 @@ do {
 Outside a `do` block, `pure` has nothing to anchor to, so the expected type
 decides — an ascription is the escape hatch:
 
-```tes
+```devtype
 let w: Writer<Int> = pure(0)     // ok: the type says which pure
 ```
 
@@ -94,7 +94,7 @@ from your own module is a different constructor and takes the general path below
 
 ### Result and Option: flat early returns
 
-```tes
+```devtype
 import Std.Array (first)
 import Std.Option (okOr)
 
@@ -125,7 +125,7 @@ Each `<-` becomes a check-and-early-return; `Option` is identical with a
 
 ### Effect: one thunk
 
-```tes
+```devtype
 import Std.Ref (Ref)
 
 function counter(start: Int) -> Effect<Int> {
@@ -165,7 +165,7 @@ Any nominal single-parameter type can be a monad — implement `Monad<C<_>>` and
 `pure` chain through the type's coherent dictionary. The Writer monad, which
 threads a log alongside a value:
 
-```tes
+```devtype
 import Std.Control (Monad)
 
 export type Writer<T> = { value: T, log: Array<String> }

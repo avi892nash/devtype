@@ -1,0 +1,13 @@
+[package]
+name = "devtype_base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Foundational types for the DevType compiler: spans, source maps, string interning, and diagnostics."
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+rayon = { workspace = true }
+insta = { workspace = true }

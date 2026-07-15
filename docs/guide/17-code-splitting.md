@@ -7,7 +7,7 @@ Its type says everything: loading is asynchronous and can fail.
 import(P) : Promise<Result<Module<P>, ImportError>>
 ```
 
-```tes
+```devtype
 module App.Main
 
 import App.Dom (Dom)
@@ -23,12 +23,12 @@ export async function openEditor(root: Dom, doc: Doc) -> Result<Unit, ImportErro
 
 `await` runs the load; `?` propagates an `ImportError` (a 404, a timeout, an eval
 throw). What comes back, `m`, is a `Module<App.Editor>` — a precise, typed view of
-the module's exports. This is stronger than TypeScript's `typeof import("…")`:
+the module's exports — a precise, statically-checked shape:
 there is no `any`, no widening, and a typo like `m.moutn` is a compile error.
 
 `ImportError` is the std enum — import it, do not redeclare it:
 
-```tes
+```devtype
 import Std.Import (ImportError)
 // enum ImportError { Fetch(JsError), Timeout }
 ```
@@ -57,7 +57,7 @@ computed specifier is a compile error. For genuinely runtime-chosen modules, use
 typed registry: a map of static `import(P)` thunks where only the *selection* is
 dynamic. Every split point stays static and typed:
 
-```tes
+```devtype
 // each entry is a static split point; only the lookup key is runtime data
 let plugins = mapOf([
   ("csv",  () => import(Plugins.Csv)),
@@ -72,10 +72,10 @@ behind `import(App.Editor)`, and then someone deep-imports a leaf from the main
 bundle — the leaf is pinned eagerly and the split silently evaporates. Sealing
 turns that leak into a compile error.
 
-List the facade path in `tes.json`:
+List the facade path in `devtype.json`:
 
 ```jsonc
-// tes.json
+// devtype.json
 {
   "sealed": ["App.Editor"],
   "splitting": { "strategy": "manual", "groups": { "editor": ["App.Editor"] } }
@@ -85,7 +85,7 @@ List the facade path in `tes.json`:
 The facade re-exports exactly the subtree's public surface; the leaves stay
 importable only from *within* the subtree:
 
-```tes
+```devtype
 module App.Editor
 
 // The ONLY surface outside consumers may import — and the single
@@ -99,7 +99,7 @@ Now the boundary is enforced. A deep import from outside — static or dynamic �
 
 ```
 error[E-SEALED-IMPORT]: `App.Editor.Mount` is under the sealed subtree `App.Editor`; import it via the facade `App.Editor`
- --> src/Main.tes:4:1
+ --> src/Main.dt:4:1
   |
 4 | import App.Editor.Mount (mount)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -108,18 +108,18 @@ error[E-SEALED-IMPORT]: `App.Editor.Mount` is under the sealed subtree `App.Edit
 With sealing plus a `splitting.groups` entry, the compiler can prove no eager edge
 into the subtree exists — `import(App.Editor)` is the one sanctioned entrance, so
 the facade is a provably airtight split unit. Splitting *policy* (chunk names,
-prefetch/preload, retry, timeout) lives entirely in `tes.json`; see
+prefetch/preload, retry, timeout) lives entirely in `devtype.json`; see
 [config](../reference/config.md) and [bundling](../reference/bundling.md) for the
 manifest and loader.
 
 ## The emitted JavaScript
 
-`import(App.Editor)` lowers to a call into one shared loader, `__tesImport`,
+`import(App.Editor)` lowers to a call into one shared loader, `__devtypeImport`,
 which wraps native `import()` into the `Promise<Result<…>>` shape:
 
 ```js
 async function openEditor(root, doc) {
-  const _r0 = await __tesImport(
+  const _r0 = await __devtypeImport(
     () => import("/chunks/editor.7c6c44a85d.js"),  // STATIC string literal => the chunk cut
     (ns) => ns,                                    // identity view: m.mount === ns.mount
     {}
@@ -143,10 +143,10 @@ loader — `import(P)` introduces no new crash channel; `!` remains the only one
 `import(P)` is JavaScript's dynamic `import()`, with three sharp edges filed off:
 
 - **Precise, not loose.** JavaScript's `import("./editor")` gives you a namespace
-  typed as `any` (or, in TypeScript, a widened `typeof import`). `Module<P>` is
+  typed as `any`. `Module<P>` is
   the exact interface — member typos are compile errors.
 - **Failure is in the type.** A JavaScript dynamic import returns a Promise you
-  must remember to `.catch`. tes's is `Promise<Result<Module<P>, ImportError>>`
+  must remember to `.catch`. DevType's is `Promise<Result<Module<P>, ImportError>>`
   — the failure is a value you handle with `?`, `match`, or `do`.
 - **The boundary is enforced.** In JavaScript, "please import the barrel, not the
   leaf" is a convention. Sealing makes it a compile error, so a lazy chunk cannot

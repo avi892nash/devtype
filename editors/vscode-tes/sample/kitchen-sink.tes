@@ -1,0 +1,119 @@
+module Kitchen.Sink
+
+// Line comment: exercises every scope the grammar knows about.
+/* Block comment /* NESTED block comment /* deeper */ still nested */ back to outer */
+
+import Std.Array (map, fold, first)
+import Std.Option (Option, okOr) as Opt
+import Assets.Config (config) with { type: "json" }
+
+export { mount, toolbar } from App.Editor.Mount
+export * from App.Editor.Api
+
+// --- Fixity declarations (operator symbol should highlight) ---------
+export infix 4 eq as ==
+export infixr 6 append as ++
+export infixl 1 applyTo(_, ...) as |>
+
+// --- Type / record / enum declarations ------------------------------
+type Name = String
+type User = {
+  id: Int,
+  name: String,
+  email: Option<String>,
+  tags: Array<String>,
+}
+
+enum Shape {
+  Circle(Number),
+  Rect(Number, Number),
+  Empty,
+}
+
+// --- Traits + impls (HKT-lite, nested generics Effect<Option<Coords>>) ---
+trait Area<T> {
+  function area(self: T) -> Number
+}
+
+impl Area<Shape> {
+  function area(self: Shape) -> Number {
+    match self {
+      Circle(r)  => 3.14159 * r * r,
+      Rect(w, h) => w * h,
+      Empty      => 0.0,
+    }
+  }
+}
+
+impl<E> Monad<Result<_, E>> {
+  function pure<A>(x: A) -> Result<A, E> = Ok(x)
+}
+
+// nested type application must not eat >> as one operator
+foreign function currentCoords() -> Effect<Option<Coords>> throws JsError
+
+// --- derive (compiler-generated impl) -------------------------------
+derive impl Encode<User>
+derive impl Decode<User>
+
+// --- foreign FFI signatures -----------------------------------------
+foreign function jsonParse(s: String) -> Unknown throws JsError
+foreign async function fetchRemote(url: String) -> User throws JsError
+foreign let apiRoot: String
+foreign type Dom
+
+// --- let decl with type + numeric literals --------------------------
+let pi: Number = 3.14159
+let maxLevel: Int = 10
+let sci: Number = 6.022e23
+
+// --- Strings: plain, char, and templates with interpolation ---------
+let greeting: String = "plain string with a literal ${notInterpolated} and \n escape"
+let letter: String = 'x'
+let unicode: String = "snowman \u{2603} done"
+
+function render(u: User) -> String =
+  `Hello ${u.name}, id=${intToString(u.id)} — nested ${ `[${u.name}]` } template`
+
+// --- Arrow lambdas, pipelines, postfix ?/! --------------------------
+function totalArea<T: Area>(shapes: Array<T>) -> Number =
+  shapes |> fold(0.0, (acc, s) => acc + area(s))
+
+function parseLevel(raw: String) -> Result<Int, String> {
+  let n = (parseInt(raw) |> okOr("not an integer"))?
+  let forced = risky()!
+  if n < 0 or n > maxLevel {
+    Err(`out of range: ${intToString(n)}`)
+  } else {
+    Ok(n)
+  }
+}
+
+// --- try / catch, do-notation, record update spread -----------------
+function decodeUser(raw: String) -> Except<User> {
+  let json = (try { Ok(jsonParse(raw)) } catch (e: JsError) { Err(e) })?
+  Ok(User { id: 1, name: "anon", email: None, tags: [] })
+}
+
+function bump(u: User) -> User = { ..u, id: u.id + 1, name: `${u.name}!` }
+
+function pairSum(xs: Array<Int>, ys: Array<Int>) -> Option<Int> {
+  do {
+    let a <- first(xs)
+    let b <- first(ys)
+    pure(a + b)
+  }
+}
+
+// --- for comprehension (pure) + comment-wins-mid-operator -----------
+function labels(us: Array<User>) -> Array<String> =
+  for u in us { u.name ++ "!" }
+
+// operator munch stops before a comment: a+//trailing
+function tricky(a: Int) -> Int = a+//comment wins here
+  1
+
+function main() -> Effect<Unit> {
+  let shapes = [Circle(2.0), Rect(3.0, 4.0), Empty]
+  println(`total = ${numberToString(totalArea(shapes))}`)
+}

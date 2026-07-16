@@ -157,8 +157,9 @@ img { image-rendering: pixelated; }
   position: absolute; z-index: 2; left: 0; top: 0; pointer-events: none;
   transform: translate(-50%, -50%);
 }
-.sun-el { width: 70px; height: 70px; animation: sunGlow 4s ease-in-out infinite; }
-.moon-el { width: 56px; height: 56px; filter: drop-shadow(0 0 8px rgba(180, 200, 255, .6)); }
+/* integer multiples of the 19px/17px pixel-art sources keep pixels uniform */
+.sun-el { width: 76px; height: 76px; animation: sunGlow 4s ease-in-out infinite; }
+.moon-el { width: 51px; height: 51px; filter: drop-shadow(0 0 8px rgba(180, 200, 255, .6)); }
 
 .cloud {
   position: absolute; z-index: 2; border-radius: 40px;
@@ -291,8 +292,9 @@ img { image-rendering: pixelated; }
   background-repeat: repeat-y;
 }
 .gcol .deco {
-  position: absolute; left: 6px; top: -30px; width: 34px; height: 34px;
-  animation: floatIn 2.4s ease-in-out infinite alternate;
+  /* bottom-aligned so sprites stand ON the grass surface (the cap tile's
+     grass line sits ~5px below the column top at 46px scale); no float. */
+  position: absolute; left: 6px; top: -29px; width: 34px; height: 34px;
 }
 .firefly {
   position: absolute; width: 4px; height: 4px; border-radius: 50%; z-index: 6;

@@ -148,37 +148,58 @@ function ring(g, cx, cy, r, c) {
 }
 
 // ============================================================================
-// SUN — 70px  (logical 35x35, scale 2)
+// SUN & MOON — drawn in the Kenney "Pixel Platformer" house style so they sit
+// naturally next to the pack's coin/heart tiles: tile-scale logical grid,
+// chunky 1px outline in Kenney's actual outline color (#434a5f — measured
+// from the pack's tiles), flat body + hard offset-crescent shade, no gradients.
 // ============================================================================
+const K = {
+  out:   [0x43, 0x4a, 0x5f, 255], // Kenney outline navy
+  sunB:  [0xf2, 0xb1, 0x34, 255], // coin-family gold body
+  sunD:  [0xc9, 0x76, 0x1c, 255], // gold shade
+  sunH:  [0xff, 0xe9, 0xb0, 255], // pale highlight
+  moonB: [0xc7, 0xd3, 0xee, 255], // pale blue-grey body
+  moonD: [0xa9, 0xb0, 0xdc, 255], // shade
+  moonC: [0x8a, 0x93, 0xc2, 255], // craters
+};
+
+// SUN — 19x19 logical (rendered 1:1; CSS upscales with image-rendering:pixelated)
 {
-  const g = new Grid(35, 35), cx = 17, cy = 17;
-  disc(g, cx, cy, 12, P.accentD);
-  disc(g, cx, cy, 11, P.accent);
-  disc(g, cx, cy, 7, P.accentHi);
-  disc(g, cx - 2, cy - 2, 4, P.stoneHi);
-  // rays
-  const rays = [[0,-15],[0,15],[-15,0],[15,0],[11,11],[-11,11],[11,-11],[-11,-11]];
-  for (const [dx, dy] of rays) {
-    const nx = dx === 0 ? 0 : dx > 0 ? 1 : -1;
-    const ny = dy === 0 ? 0 : dy > 0 ? 1 : -1;
-    for (let s = 13; s <= 16; s++) g.set(cx + nx * s, cy + ny * s, P.accent);
+  const g = new Grid(19, 19), cx = 9, cy = 9;
+  // 8 stubby rays (gold), poking 2px past the outline
+  for (const [nx, ny] of [[0,-1],[0,1],[-1,0],[1,0]])
+    for (const s of [8, 9]) g.set(cx + nx * s, cy + ny * s, P.accent);
+  for (const [sx, sy] of [[1,1],[1,-1],[-1,1],[-1,-1]])
+    for (const s of [6, 7]) g.set(cx + sx * s, cy + sy * s, P.accent);
+  // outlined disc with a hard shade crescent (lower-right) + highlight (upper-left)
+  for (let y = 0; y < 19; y++) for (let x = 0; x < 19; x++) {
+    const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+    if (d2 > 49) continue;                    // outside outline circle r7
+    if (d2 > 36) { g.set(x, y, K.out); continue; } // outline ring
+    const b2 = (x - (cx - 1)) ** 2 + (y - (cy - 1)) ** 2; // body circle shifted up-left
+    if (b2 > 36) { g.set(x, y, K.sunD); continue; }       // shade crescent
+    const h2 = (x - (cx - 2)) ** 2 + (y - (cy - 2)) ** 2;
+    g.set(x, y, h2 <= 6 ? K.sunH : K.sunB);
   }
-  save("sun.png", g, 2);
+  save("sun.png", g, 1);
 }
 
-// ============================================================================
-// MOON — 56px  (logical 28x28, scale 2)
-// ============================================================================
+// MOON — 17x17 logical (rendered 1:1; CSS upscales pixelated)
 {
-  const g = new Grid(28, 28), cx = 14, cy = 14;
-  disc(g, cx, cy, 11, P.moonLo);
-  disc(g, cx, cy, 10, P.moon);
-  disc(g, cx - 2, cy - 2, 6, P.stoneHi);
-  // craters
-  disc(g, cx + 3, cy + 4, 2, P.moonLo);
-  disc(g, cx + 5, cy - 3, 1, P.moonLo);
-  disc(g, cx - 4, cy + 5, 1, P.moonLo);
-  save("moon.png", g, 2);
+  const g = new Grid(17, 17), cx = 8, cy = 8;
+  for (let y = 0; y < 17; y++) for (let x = 0; x < 17; x++) {
+    const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+    if (d2 > 49) continue;
+    if (d2 > 36) { g.set(x, y, K.out); continue; }
+    const b2 = (x - (cx - 1)) ** 2 + (y - (cy - 1)) ** 2;
+    g.set(x, y, b2 > 36 ? K.moonD : K.moonB);
+  }
+  // craters (hard 1-2px pits)
+  disc(g, cx + 2, cy + 2, 1, K.moonC);
+  g.set(cx - 2, cy + 4, K.moonC);
+  g.set(cx + 4, cy - 2, K.moonC);
+  g.set(cx - 3, cy - 1, K.moonC);
+  save("moon.png", g, 1);
 }
 
 // ============================================================================

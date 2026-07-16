@@ -40,7 +40,10 @@ Kenney-sourced assets: `g_m.png`, `d_m.png`, `p124.png`, `p125.png`,
 `p128.png`, `t28.png`, `t29.png`, `t44.png`, `coin.png`, `scene_a.png`
 (the last is Kenney's `SampleA.png`).
 
-The remaining sky sprites `sun.png` / `moon.png` are original art produced by
+The remaining sky sprites `sun.png` / `moon.png` are original art (the Kenney
+pack was checked tile-by-tile, including `Tiles/Backgrounds/` — it contains sky
+fills, cloud/tree/hill silhouettes and ground fills, but no sun or moon
+sprite), produced by
 `scripts/gen-pixel-assets.mjs` (Node built-ins only — `node:zlib` for the PNG
 encoder, zero npm deps). It skips the Kenney-owned files, so re-running only
 regenerates the sun and moon:

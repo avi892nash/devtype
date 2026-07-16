@@ -7,10 +7,10 @@
     "compiler",
     "binary"
   ],
-  "homepage": "https://github.com/devtype/devtype#readme",
+  "homepage": "https://github.com/avi892nash/devtype#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/devtype/devtype.git",
+    "url": "git+https://github.com/avi892nash/devtype.git",
     "directory": "npm/platform-template"
   },
   "license": "MIT",

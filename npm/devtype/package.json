@@ -10,13 +10,13 @@
     "language",
     "esm"
   ],
-  "homepage": "https://github.com/devtype/devtype#readme",
+  "homepage": "https://github.com/avi892nash/devtype#readme",
   "bugs": {
-    "url": "https://github.com/devtype/devtype/issues"
+    "url": "https://github.com/avi892nash/devtype/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/devtype/devtype.git",
+    "url": "git+https://github.com/avi892nash/devtype.git",
     "directory": "npm/devtype"
   },
   "license": "MIT",

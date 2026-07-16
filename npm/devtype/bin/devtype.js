@@ -68,7 +68,7 @@ function resolveBinary() {
         `devtype: unsupported platform \`${key}\` ` +
         `(node ${process.platform}/${process.arch}).\n` +
         `Supported platforms: ${SUPPORTED.join(', ')}.\n` +
-        `Build from source instead: https://github.com/devtype/devtype#build-from-source`,
+        `Build from source instead: https://github.com/avi892nash/devtype#build-from-source`,
     };
   }
 

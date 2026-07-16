@@ -1,3 +1,6 @@
+# macOS Finder metadata
+.DS_Store
+
 compiler/target/
 node_modules/
 .dt/

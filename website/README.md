@@ -25,15 +25,25 @@ website/
 ├─ index.html      # structure + the real code-showcase source/output
 ├─ site.css        # all styling, keyframes, responsive + reduced-motion rules
 ├─ site.js         # day/night cycle, terrain, slime, parallax, 404, rewards
-├─ assets/         # 12 generated pixel-art PNGs
+├─ assets/         # pixel-art PNGs (Kenney CC0 tiles + generated sun/moon)
 └─ README.md
 ```
 
-## Regenerating the pixel art
+## Pixel art credits & regeneration
 
-All PNGs in `assets/` are original art produced by
+The terrain, decoration, HUD and playground-scene tiles are from the Kenney
+**Pixel Platformer** pack, released under **CC0** — no attribution required, but
+credited anyway in the site footer and here. See
+`assets/KENNEY-LICENSE.txt`. Kenney: <https://kenney.nl>.
+
+Kenney-sourced assets: `g_m.png`, `d_m.png`, `p124.png`, `p125.png`,
+`p128.png`, `t28.png`, `t29.png`, `t44.png`, `coin.png`, `scene_a.png`
+(the last is Kenney's `SampleA.png`).
+
+The remaining sky sprites `sun.png` / `moon.png` are original art produced by
 `scripts/gen-pixel-assets.mjs` (Node built-ins only — `node:zlib` for the PNG
-encoder, zero npm deps):
+encoder, zero npm deps). It skips the Kenney-owned files, so re-running only
+regenerates the sun and moon:
 
 ```console
 $ node scripts/gen-pixel-assets.mjs

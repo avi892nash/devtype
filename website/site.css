@@ -282,11 +282,11 @@ img { image-rendering: pixelated; }
 .ground-strip { display: flex; height: 100%; width: max-content; animation: walk 46s linear infinite; }
 .gcol { width: 46px; position: relative; align-self: flex-end; }
 .gcol .cap {
-  width: 46px; height: 46px; display: block;
+  width: 46px; height: 46px; display: block; image-rendering: pixelated;
   background-image: url("assets/g_m.png"); background-size: 46px 46px;
 }
 .gcol .dirt {
-  width: 46px; display: block;
+  width: 46px; display: block; image-rendering: pixelated;
   background-image: url("assets/d_m.png"); background-size: 46px 46px;
   background-repeat: repeat-y;
 }
@@ -364,7 +364,7 @@ section { position: relative; z-index: 1; }
 }
 .pg-scene {
   position: relative; height: clamp(300px, 46vw, 470px); overflow: hidden;
-  border-radius: 10px;
+  border-radius: 10px; image-rendering: pixelated;
   background-image: url("assets/scene_a.png");
   background-size: cover; background-position: bottom center;
   background-repeat: no-repeat;

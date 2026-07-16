@@ -4,7 +4,6 @@
   "description": "Syntax highlighting for the DevType language (statically-typed, compiles to JavaScript).",
   "version": "0.1.0",
   "publisher": "devtype-lang",
-  "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"
   },

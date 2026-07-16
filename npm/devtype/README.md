@@ -108,7 +108,3 @@ always wins.
 Full docs, guide, and language reference:
 <https://github.com/avi892nash/devtype/tree/main/docs> — start with
 [getting-started](https://github.com/avi892nash/devtype/blob/main/docs/getting-started.md).
-
-## License
-
-MIT

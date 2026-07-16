@@ -15,7 +15,6 @@ members = [
 [workspace.package]
 edition = "2021"
 version = "0.0.0"
-license = "MIT"
 
 [workspace.dependencies]
 # Real dependencies used by devtype_base and future crates. Only devtype_base

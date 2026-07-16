@@ -124,7 +124,3 @@ compiler/            The compiler (a Rust workspace) and the standard library
 docs/                This documentation set.
 examples/            Runnable DevType: a showcase, FFI examples, and an app.
 ```
-
-## License
-
-MIT.

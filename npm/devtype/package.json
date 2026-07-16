@@ -19,7 +19,6 @@
     "url": "git+https://github.com/avi892nash/devtype.git",
     "directory": "npm/devtype"
   },
-  "license": "MIT",
   "type": "commonjs",
   "bin": {
     "devtype": "bin/devtype.js"
